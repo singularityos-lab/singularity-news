@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.News {
@@ -20,7 +20,7 @@ namespace Singularity.Apps.News {
         private Cancellable? cancel;
         private Gee.List<FeedLink>? choices;
 
-        public AddFeedDialog (Gtk.Application app, Store store, Fetcher fetcher, string initial) {
+        public AddFeedDialog (Sit.Application app, Store store, Fetcher fetcher, string initial) {
             base (app, _("Add Feed"), null, _("Enter the address of a feed or of a website that has one."), _("Add"), ConfirmDialog.ActionStyle.SUGGESTED);
             this.store = store;
             this.fetcher = fetcher;
@@ -183,7 +183,7 @@ namespace Singularity.Apps.News {
         private Box list_box;
         private ulong changed_id;
 
-        public MutedWordsDialog (Gtk.Application app, GLib.Settings settings) {
+        public MutedWordsDialog (Sit.Application app, GLib.Settings settings) {
             base (app, false);
             this.settings = settings;
             set_title (_("Muted Words"));
@@ -333,7 +333,7 @@ namespace Singularity.Apps.News {
     namespace Dialogs {
         public delegate void NameCallback (string name);
 
-        public void ask_name (Gtk.Application app, Gtk.Window parent, string title, string label, string initial, string action, owned NameCallback done) {
+        public void ask_name (Sit.Application app, Sit.Window parent, string title, string label, string initial, string action, owned NameCallback done) {
             NameCallback cb = (owned) done;
             var dlg = new ConfirmDialog (app, title, null, null, action, ConfirmDialog.ActionStyle.SUGGESTED);
             dlg.transient_for = parent;
@@ -356,7 +356,7 @@ namespace Singularity.Apps.News {
             entry.grab_focus ();
         }
 
-        public void error (Gtk.Application app, Gtk.Window parent, string title, string message) {
+        public void error (Sit.Application app, Sit.Window parent, string title, string message) {
             var dlg = new ConfirmDialog.message (app, title, "dialog-error", message);
             dlg.transient_for = parent;
             dlg.present ();
