@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=News
-Comment=Read the latest from your favorite sites
+Comment=Follow websites and feeds
 Exec=singularity-news %U
 Icon=dev.sinty.news
 Terminal=false
