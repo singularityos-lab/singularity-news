@@ -91,16 +91,16 @@ namespace Singularity.Apps.News {
             if (text.has_prefix ("{")) return parse_json (text, base_url);
             Xml.Doc* doc = Xml.Parser.read_memory (text, text.length, base_url, null,
                 Xml.ParserOption.RECOVER | Xml.ParserOption.NONET | Xml.ParserOption.NOERROR | Xml.ParserOption.NOWARNING | Xml.ParserOption.NOCDATA);
-            if (doc == null) throw new FeedError.NOT_A_FEED (_("The address does not point to a feed."));
+            if (doc == null) throw new FeedError.NOT_A_FEED (_("Not a feed address."));
             try {
                 Xml.Node* root = doc->get_root_element ();
-                if (root == null) throw new FeedError.NOT_A_FEED (_("The address does not point to a feed."));
+                if (root == null) throw new FeedError.NOT_A_FEED (_("Not a feed address."));
                 string name = root->name.down ();
                 ParsedFeed feed;
                 if (name == "rss") feed = parse_rss2 (root, base_url);
                 else if (name == "rdf") feed = parse_rss1 (root, base_url);
                 else if (name == "feed") feed = parse_atom (root, base_url);
-                else throw new FeedError.NOT_A_FEED (_("The address does not point to a feed."));
+                else throw new FeedError.NOT_A_FEED (_("Not a feed address."));
                 return feed;
             } finally {
                 delete doc;
@@ -362,9 +362,9 @@ namespace Singularity.Apps.News {
                 throw new FeedError.NOT_A_FEED (_("The feed is not valid JSON."));
             }
             var root = parser.get_root ();
-            if (root == null || root.get_node_type () != Json.NodeType.OBJECT) throw new FeedError.NOT_A_FEED (_("The address does not point to a feed."));
+            if (root == null || root.get_node_type () != Json.NodeType.OBJECT) throw new FeedError.NOT_A_FEED (_("Not a feed address."));
             var o = root.get_object ();
-            if (!jstr (o, "version").contains ("jsonfeed.org")) throw new FeedError.NOT_A_FEED (_("The address does not point to a feed."));
+            if (!jstr (o, "version").contains ("jsonfeed.org")) throw new FeedError.NOT_A_FEED (_("Not a feed address."));
             var feed = new ParsedFeed ();
             feed.kind = "json";
             feed.title = clean_title (jstr (o, "title"));

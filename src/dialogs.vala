@@ -21,7 +21,7 @@ namespace Singularity.Apps.News {
         private Gee.List<FeedLink>? choices;
 
         public AddFeedDialog (Gtk.Application app, Store store, Fetcher fetcher, string initial) {
-            base (app, _("Add Feed"), null, _("Enter the address of a feed or of a website that has one."), _("Add"), ConfirmDialog.ActionStyle.SUGGESTED);
+            base (app, _("Add Feed"), null, _("A feed address or a website with a feed."), _("Add"), ConfirmDialog.ActionStyle.SUGGESTED);
             this.store = store;
             this.fetcher = fetcher;
             group = new PreferencesGroup ();
@@ -94,8 +94,8 @@ namespace Singularity.Apps.News {
             primary_sensitive = url != "" && !busy;
             if (busy) return;
             if (address.text.strip () == "") show_hint (_("For example example.com or https://example.com/feed.xml"), false);
-            else if (url == "") show_hint (_("This is not a web address."), false);
-            else if (store.feed_by_url (url) != null) show_hint (_("You already follow this feed."), false);
+            else if (url == "") show_hint (_("Not a web address."), false);
+            else if (store.feed_by_url (url) != null) show_hint (_("Already following this feed."), false);
             else show_hint ("", false);
         }
 
@@ -123,7 +123,7 @@ namespace Singularity.Apps.News {
             if (url == "") return;
             var existing = store.feed_by_url (url);
             if (existing != null) {
-                show_error (_("You already follow this feed."));
+                show_error (_("Already following this feed."));
                 return;
             }
             busy = true;
@@ -141,7 +141,7 @@ namespace Singularity.Apps.News {
                         return;
                     }
                     if (store.feed_by_url (r.url) != null) {
-                        show_error (_("You already follow this feed."));
+                        show_error (_("Already following this feed."));
                         primary_sensitive = true;
                         return;
                     }
@@ -169,7 +169,7 @@ namespace Singularity.Apps.News {
             choice.selected.connect ((v) => choice.current_value = v);
             choice.expanded = true;
             group.add_row (choice);
-            show_hint (_("This website has several feeds. Choose one."), false);
+            show_hint (_("Several feeds on this website."), false);
             primary_sensitive = true;
         }
     }
@@ -304,7 +304,7 @@ namespace Singularity.Apps.News {
             var list = current_list ();
             var group = new PreferencesGroup (_("Muted"));
             if (list.is_empty) {
-                var row = new ActionRow (_("Nothing Is Muted"), _("Words you add appear here."));
+                var row = new ActionRow (_("Nothing Is Muted"), _("No words."));
                 group.add_row (row);
             }
             foreach (var r in list.rules) {

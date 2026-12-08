@@ -29,13 +29,13 @@ namespace Singularity.Apps.News {
         public static string http_message (uint status) {
             switch (status) {
                 case 401:
-                case 403: return _("The server refused access (error %u).").printf (status);
-                case 404: return _("The feed was not found (error 404).");
-                case 410: return _("The feed no longer exists (error 410).");
-                case 429: return _("The server asked to slow down. Try again later.");
+                case 403: return _("Access refused (error %u).").printf (status);
+                case 404: return _("Feed not found (error 404).");
+                case 410: return _("Feed deleted (error 410).");
+                case 429: return _("Rate-limited by the server. Try again later.");
                 default:
-                    if (status >= 500) return _("The server had a problem (error %u).").printf (status);
-                    return _("The server answered with error %u.").printf (status);
+                    if (status >= 500) return _("Server error %u.").printf (status);
+                    return _("Server error %u.").printf (status);
             }
         }
 
@@ -44,7 +44,7 @@ namespace Singularity.Apps.News {
             try {
                 msg = new Soup.Message.from_uri ("GET", Uri.parse (url, UriFlags.NONE));
             } catch (Error e) {
-                throw new FeedError.NETWORK (_("The address is not valid."));
+                throw new FeedError.NETWORK (_("Invalid address."));
             }
             var h = msg.request_headers;
             h.replace ("Accept", "application/rss+xml, application/atom+xml, application/feed+json, application/xml;q=0.9, text/xml;q=0.8, text/html;q=0.7, */*;q=0.5");
@@ -82,7 +82,7 @@ namespace Singularity.Apps.News {
             try {
                 msg = new Soup.Message.from_uri ("GET", Uri.parse (url, UriFlags.NONE));
             } catch (Error e) {
-                throw new FeedError.NETWORK (_("The address is not valid."));
+                throw new FeedError.NETWORK (_("Invalid address."));
             }
             msg.request_headers.replace ("Accept", "text/html, application/xhtml+xml;q=0.9, */*;q=0.5");
             Bytes bytes;
@@ -157,7 +157,7 @@ namespace Singularity.Apps.News {
                     if (links.size == 1) throw e;
                 }
             }
-            throw new FeedError.NOT_A_FEED (_("No feed was found at this address."));
+            throw new FeedError.NOT_A_FEED (_("No feed at this address."));
         }
     }
 

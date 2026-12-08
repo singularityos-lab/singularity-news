@@ -142,7 +142,7 @@ namespace Singularity.Apps.News {
             var wp = new WelcomePage ();
             wp.app_icon_name = "dev.sinty.news";
             wp.title = _("News");
-            wp.subtitle = _("Follow the sites you love, all in one place");
+            wp.subtitle = _("Follow websites and feeds");
             wp.add_action ("network-workgroup", _("Add Feed"), _("Follow a website or a feed address"), () => add_feed (""));
             wp.add_action ("folder-download", _("Import OPML"), _("Bring your subscriptions from another reader"), () => import_opml ());
             return wp;
@@ -224,7 +224,7 @@ namespace Singularity.Apps.News {
             none.is_section = true;
             none.app_icon_name = "dev.sinty.news";
             none.title = _("No Article Selected");
-            none.subtitle = _("Choose an article from the list. Press J and K to move between articles.");
+            none.subtitle = _("No article selected. J and K move between articles.");
             none.add_action ("emblem-synchronizing", _("Refresh Feeds"), _("Look for new articles now"), () => refresh_all ());
             none.add_action ("network-workgroup", _("Add Feed"), _("Follow a website or a feed address"), () => add_feed (""));
             none.add_action ("system-search", _("Search Articles"), _("Find an article by its words"), () => search.grab_focus_entry ());
@@ -642,7 +642,7 @@ namespace Singularity.Apps.News {
 
         private Widget build_empty () {
             if (query != "") {
-                var page = status_empty ("system-search", _("No Results"), _("No articles match your search."));
+                var page = status_empty ("system-search", _("No Results"), _("No matching articles."));
                 var clear = pill (_("Clear Search"), true);
                 clear.clicked.connect (() => search.clear ());
                 page.child = clear;
@@ -651,23 +651,23 @@ namespace Singularity.Apps.News {
             if (source.has_prefix ("feed:")) {
                 var f = feed_index[source.substring (5)];
                 if (f != null && f.error != "") {
-                    var page = status_empty ("network-error", _("Could Not Update This Feed"), f.error);
+                    var page = status_empty ("network-error", _("Can't Update This Feed"), f.error);
                     var retry = pill (_("Try Again"), false);
                     retry.clicked.connect (() => refresh_feeds (single (f)));
                     page.child = retry;
                     return page;
                 }
                 if (f != null && (f.busy || f.last_checked == 0)) {
-                    return loading_skeleton (_("Getting the latest from %s.").printf (f.display_title));
+                    return loading_skeleton (_("Updating %s.").printf (f.display_title));
                 }
             }
             if (refresher.running && store.articles.size == 0) {
-                return loading_skeleton (_("Getting the latest from your feeds."));
+                return loading_skeleton (_("Updating feeds."));
             }
             WelcomePage wp;
             switch (source) {
                 case "saved":
-                    wp = welcome_empty ("user-bookmarks", _("No Saved Articles"), _("Save an article with Ctrl+D to keep it here. Saved articles can be read offline."));
+                    wp = welcome_empty ("user-bookmarks", _("No Saved Articles"), _("No saved articles. Ctrl+D saves one for offline reading."));
                     wp.add_action ("dev.sinty.news", _("All Articles"), _("Pick something to save for later"), () => select_source ("all"));
                     return wp;
                 case "unread":
@@ -676,7 +676,7 @@ namespace Singularity.Apps.News {
                     wp.add_action ("network-workgroup", _("Add Feed"), _("Follow another website"), () => add_feed (""));
                     return wp;
                 case "starred":
-                    wp = welcome_empty ("dev.sinty.news", _("No Starred Articles"), _("Star articles to keep them here for later."));
+                    wp = welcome_empty ("dev.sinty.news", _("No Starred Articles"), "");
                     wp.add_action ("dev.sinty.news", _("All Articles"), _("Pick something to star"), () => select_source ("all"));
                     return wp;
             }
@@ -686,7 +686,7 @@ namespace Singularity.Apps.News {
                 wp.add_action ("emblem-synchronizing", _("Refresh Feeds"), _("Look for new articles now"), () => refresh_all ());
                 return wp;
             }
-            wp = welcome_empty ("dev.sinty.news", _("No Articles"), _("New articles appear here as soon as they are published."));
+            wp = welcome_empty ("dev.sinty.news", _("No Articles"), _("No articles yet."));
             wp.add_action ("emblem-synchronizing", _("Refresh Feeds"), _("Look for new articles now"), () => refresh_all ());
             wp.add_action ("network-workgroup", _("Add Feed"), _("Follow another website"), () => add_feed (""));
             return wp;
@@ -731,7 +731,7 @@ namespace Singularity.Apps.News {
                     article_view.set_notice (_("Full article from %s").printf (host_of (current.link)), _("Show Feed Version"), false);
                     break;
                 case FullState.FAILED:
-                    article_view.set_notice (_("The full article could not be loaded."), _("Try Again"), false);
+                    article_view.set_notice (_("Couldn't load the full article."), _("Try Again"), false);
                     break;
                 default:
                     if (current.feed_id == SavedStore.FEED_ID) {
@@ -879,11 +879,11 @@ namespace Singularity.Apps.News {
                 var s = saved.add (a, f != null ? f.display_title : a.source_name, html, full, images, get_real_time () / 1000000);
                 ImageCache.get_default ().register_local (saved.local_images (s));
                 int missing = urls.size - s.images.size;
-                if (missing > 0) show_status (ngettext ("Saved for later, but %d image could not be kept", "Saved for later, but %d images could not be kept", missing).printf (missing), true);
-                else show_status (_("Saved for later. You can read it offline."), true);
+                if (missing > 0) show_status (ngettext ("Saved for later, but %d image could not be kept", "Saved, without %d images", missing).printf (missing), true);
+                else show_status (_("Saved for offline reading."), true);
             } catch (Error e) {
                 show_status ("", false);
-                Dialogs.error (app, this, _("Could Not Save the Article"), e.message);
+                Dialogs.error (app, this, _("Can't Save the Article"), e.message);
             }
             saving = false;
             sync_bubbles ();
@@ -941,7 +941,7 @@ namespace Singularity.Apps.News {
             int64 now = get_real_time () / 1000000;
             if (now - store.last_refresh < (int64) store.refresh_minutes * 60) return;
             if (!NetworkMonitor.get_default ().network_available) {
-                show_status (_("You are offline. Showing saved articles."), false);
+                show_status (_("Offline. Showing saved articles."), false);
                 return;
             }
             refresh_all ();
@@ -968,8 +968,8 @@ namespace Singularity.Apps.News {
             sync_bubbles ();
             rebuild_sidebar ();
             schedule_rebuild ();
-            if (offline) show_status (_("You are offline. Showing saved articles."), false);
-            else if (failed > 0) show_status (ngettext ("%d feed could not be updated", "%d feeds could not be updated", failed).printf (failed), false);
+            if (offline) show_status (_("Offline. Showing saved articles."), false);
+            else if (failed > 0) show_status (ngettext ("%d feed could not be updated", "%d feeds failed to update", failed).printf (failed), false);
             else if (added > 0) show_status (ngettext ("%d new article", "%d new articles", added).printf (added), true);
             else show_status (_("Everything is up to date"), true);
         }
@@ -1075,7 +1075,7 @@ namespace Singularity.Apps.News {
             });
             menu.add_separator ();
             menu.add_item (_("Delete Folder…"), "user-trash-symbolic", () => {
-                var dlg = new ConfirmDialog (app, _("Delete %s?").printf (name), null, _("The feeds in this folder are kept and moved out of it."), _("Delete"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
+                var dlg = new ConfirmDialog (app, _("Delete %s?").printf (name), null, _("Feeds in this folder move out of it."), _("Delete"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
                 dlg.transient_for = this;
                 dlg.response.connect ((r) => {
                     if (r == ConfirmDialog.Response.PRIMARY) store.remove_folder (name);
@@ -1086,7 +1086,7 @@ namespace Singularity.Apps.News {
         }
 
         private void confirm_remove (Feed f) {
-            var dlg = new ConfirmDialog (app, _("Unfollow %s?").printf (f.display_title), null, _("Its saved articles are removed from this computer, starred ones included."), _("Unfollow"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
+            var dlg = new ConfirmDialog (app, _("Unfollow %s?").printf (f.display_title), null, _("Removes its saved articles, starred ones included."), _("Unfollow"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
             dlg.transient_for = this;
             dlg.response.connect ((r) => {
                 if (r != ConfirmDialog.Response.PRIMARY) return;
@@ -1132,7 +1132,7 @@ namespace Singularity.Apps.News {
                     Dialogs.error (app, this, _("Nothing to Import"), _("The file does not list any feeds."));
                     return;
                 }
-                show_status (added.size > 0 ? ngettext ("%d feed imported", "%d feeds imported", added.size).printf (added.size) : _("You already follow all the feeds in this file."), true);
+                show_status (added.size > 0 ? ngettext ("%d feed imported", "%d feeds imported", added.size).printf (added.size) : _("Already following every feed in this file."), true);
                 refresh_feeds (added);
             } catch (Error e) {
                 Dialogs.error (app, this, _("Could Not Import"), e.message);
