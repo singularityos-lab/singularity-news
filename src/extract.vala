@@ -501,7 +501,7 @@ namespace Singularity.Apps.News {
                 yield;
                 hit = cached (link);
                 if (hit != null) return hit;
-                throw new FeedError.EMPTY (_("The full article could not be found on the page."));
+                throw new FeedError.EMPTY (_("Full article not found on the page."));
             }
             waiting[link] = new Gee.ArrayList<SourceFuncWrapper> ();
             try {
@@ -509,7 +509,7 @@ namespace Singularity.Apps.News {
                 string html = Extract.article (page, title);
                 if (html == "") {
                     failed.add (link);
-                    throw new FeedError.EMPTY (_("The full article could not be found on the page."));
+                    throw new FeedError.EMPTY (_("Full article not found on the page."));
                 }
                 store (link, html);
                 return html;

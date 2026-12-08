@@ -127,7 +127,7 @@ namespace Singularity.Apps.News {
             s.full = full;
             s.excerpt = HtmlText.excerpt (html, 220);
             int64 size = html.length;
-            if (size > limit_bytes) throw new SavedError.TOO_LARGE (_("This article is larger than the space set aside for saved articles."));
+            if (size > limit_bytes) throw new SavedError.TOO_LARGE (_("This article exceeds the space for saved articles."));
             string folder = item_dir (s.id);
             if (DirUtils.create_with_parents (folder, 0700) != 0) throw new SavedError.WRITE (_("Could not create %s.").printf (folder));
             try {

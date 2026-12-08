@@ -284,7 +284,7 @@ namespace Singularity.Apps.News {
             bool first = true;
             if (blocks.size == 0) {
                 buffer.get_end_iter (out end);
-                buffer.insert_with_tags_by_name (ref end, _("This article has no text. Open it in the browser to read it."), -1, "caption");
+                buffer.insert_with_tags_by_name (ref end, _("No text in this article. Open it in the browser."), -1, "caption");
                 return;
             }
             foreach (var b in blocks) {

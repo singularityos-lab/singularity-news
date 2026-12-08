@@ -66,7 +66,7 @@ namespace SingularityNewsWidget {
             list.vexpand = true;
             append (list);
 
-            empty = new Sit.Label (_("Subscribe to feeds in News to see the latest headlines here."));
+            empty = new Sit.Label (_("No feeds. Subscribe in News."));
             empty.add_css_class ("dim-label");
             empty.wrap = true;
             empty.justify = Justification.CENTER;
