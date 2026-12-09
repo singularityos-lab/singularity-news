@@ -1004,7 +1004,7 @@ namespace Singularity.Apps.News {
         }
 
         private void popup_menu (ContextMenu menu, Widget anchor, double x, double y) {
-            var rect = Gdk.Rectangle ();
+            var rect = Sit.Rectangle ();
             rect.x = (int) x;
             rect.y = (int) y;
             rect.width = 1;
@@ -1279,15 +1279,15 @@ namespace Singularity.Apps.News {
 
             var keys = new EventControllerKey ();
             keys.key_pressed.connect ((keyval, code, state) => {
-                if ((state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)) != 0) return false;
+                if ((state & (Sit.ModifierType.CONTROL_MASK | Sit.ModifierType.ALT_MASK | Sit.ModifierType.SUPER_MASK)) != 0) return false;
                 var focus = get_focus ();
                 if (focus is Editable) {
-                    if (keyval == Gdk.Key.Escape && search.text != "") {
+                    if (keyval == Sit.Key.Escape && search.text != "") {
                         search.clear ();
                         list.grab_focus ();
                         return true;
                     }
-                    if (keyval == Gdk.Key.Down && focus.is_ancestor (search)) {
+                    if (keyval == Sit.Key.Down && focus.is_ancestor (search)) {
                         list.grab_focus ();
                         return true;
                     }
@@ -1295,34 +1295,34 @@ namespace Singularity.Apps.News {
                 }
                 if (store.feeds.size == 0) return false;
                 switch (keyval) {
-                    case Gdk.Key.j:
-                    case Gdk.Key.n:
+                    case Sit.Key.j:
+                    case Sit.Key.n:
                         move (1);
                         return true;
-                    case Gdk.Key.k:
-                    case Gdk.Key.p:
+                    case Sit.Key.k:
+                    case Sit.Key.p:
                         move (-1);
                         return true;
-                    case Gdk.Key.m:
+                    case Sit.Key.m:
                         toggle_read ();
                         return true;
-                    case Gdk.Key.s:
+                    case Sit.Key.s:
                         toggle_star ();
                         return true;
-                    case Gdk.Key.o:
-                    case Gdk.Key.v:
+                    case Sit.Key.o:
+                    case Sit.Key.v:
                         open_in_browser ();
                         return true;
-                    case Gdk.Key.slash:
+                    case Sit.Key.slash:
                         search.grab_focus_entry ();
                         return true;
-                    case Gdk.Key.Right:
+                    case Sit.Key.Right:
                         if (current != null && list.get_focus_child () != null) {
                             article_view.focus_body ();
                             return true;
                         }
                         return false;
-                    case Gdk.Key.Left:
+                    case Sit.Key.Left:
                         if (current != null && list.get_focus_child () == null) {
                             list.grab_focus ();
                             return true;

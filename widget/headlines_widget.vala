@@ -75,9 +75,9 @@ namespace SingularityNewsWidget {
             empty.margin_end = 14;
             append (empty);
 
-            dir = Path.build_filename (Environment.get_user_data_dir (), "singularity-news");
+            dir = GLib.Path.build_filename (Environment.get_user_data_dir (), "singularity-news");
             try {
-                monitor = File.new_for_path (Path.build_filename (dir, "articles")).monitor_directory (FileMonitorFlags.NONE);
+                monitor = File.new_for_path (GLib.Path.build_filename (dir, "articles")).monitor_directory (FileMonitorFlags.NONE);
                 monitor.changed.connect ((f, o, ev) => {
                     if (ev == FileMonitorEvent.CHANGES_DONE_HINT || ev == FileMonitorEvent.CREATED || ev == FileMonitorEvent.DELETED) schedule_reload ();
                 });
@@ -114,7 +114,7 @@ namespace SingularityNewsWidget {
 
         private static Gee.List<Headline> load (string base_dir, int max) {
             var all = new Gee.ArrayList<Headline> ();
-            string meta = Path.build_filename (base_dir, "feeds.json");
+            string meta = GLib.Path.build_filename (base_dir, "feeds.json");
             if (!FileUtils.test (meta, FileTest.EXISTS)) return all;
             try {
                 var parser = new Json.Parser ();
@@ -147,7 +147,7 @@ namespace SingularityNewsWidget {
         }
 
         private static void read_feed (string base_dir, string id, string source, Gee.List<Headline> into) {
-            string path = Path.build_filename (base_dir, "articles", id + ".json");
+            string path = GLib.Path.build_filename (base_dir, "articles", id + ".json");
             if (!FileUtils.test (path, FileTest.EXISTS)) return;
             try {
                 var parser = new Json.Parser ();

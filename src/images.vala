@@ -4,7 +4,7 @@ namespace Singularity.Apps.News {
         private static ImageCache? instance;
         private Soup.Session session;
         private string dir;
-        private Gee.HashMap<string, Gdk.Texture> memory = new Gee.HashMap<string, Gdk.Texture> ();
+        private Gee.HashMap<string, Sit.Texture> memory = new Gee.HashMap<string, Sit.Texture> ();
         private Gee.LinkedList<string> order = new Gee.LinkedList<string> ();
         private Gee.HashSet<string> failed = new Gee.HashSet<string> ();
         private Gee.HashMap<string, string> local = new Gee.HashMap<string, string> ();
@@ -47,7 +47,7 @@ namespace Singularity.Apps.News {
             }
         }
 
-        private void remember (string key, Gdk.Texture tex) {
+        private void remember (string key, Sit.Texture tex) {
             memory[key] = tex;
             order.remove (key);
             order.offer_tail (key);
@@ -109,7 +109,7 @@ namespace Singularity.Apps.News {
             return result;
         }
 
-        public async Gdk.Texture? load (string url, int size, bool cover, Cancellable? cancel = null) {
+        public async Sit.Texture? load (string url, int size, bool cover, Cancellable? cancel = null) {
             if (url == "") return null;
             string key = "%d:%s:%s".printf (size, cover ? "c" : "f", url);
             if (memory.has_key (key)) return memory[key];
@@ -137,9 +137,9 @@ namespace Singularity.Apps.News {
             }
         }
 
-        private Gdk.Texture texture_from_pixbuf (Gdk.Pixbuf pb) {
-            var format = pb.has_alpha ? Gdk.MemoryFormat.R8G8B8A8 : Gdk.MemoryFormat.R8G8B8;
-            return new Gdk.MemoryTexture (pb.width, pb.height, format, pb.read_pixel_bytes (), pb.rowstride);
+        private Sit.Texture texture_from_pixbuf (Gdk.Pixbuf pb) {
+            var format = pb.has_alpha ? Sit.MemoryFormat.R8G8B8A8 : Sit.MemoryFormat.R8G8B8;
+            return new Sit.MemoryTexture (pb.width, pb.height, format, pb.read_pixel_bytes (), pb.rowstride);
         }
     }
 }

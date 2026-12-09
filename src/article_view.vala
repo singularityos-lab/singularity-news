@@ -191,7 +191,7 @@ namespace Singularity.Apps.News {
             dim.alpha = 0.65f;
             var tint = fg;
             tint.alpha = 0.07f;
-            var accent = Gdk.RGBA ();
+            var accent = Sit.RGBA ();
             accent.parse (Singularity.Style.StyleManager.get_default ().accent_hex);
             var table = buffer.tag_table;
             var pre = table.lookup ("pre");
@@ -372,7 +372,7 @@ namespace Singularity.Apps.News {
             pic.set_size_request (1, 1);
             string href = b.runs.size > 0 ? b.runs[0].href : "";
             if (href != "") {
-                pic.cursor = new Gdk.Cursor.from_name ("pointer", null);
+                pic.cursor = new Sit.Cursor.from_name ("pointer", null);
                 var c = new GestureClick ();
                 c.released.connect (() => open_link (href));
                 pic.add_controller (c);
@@ -391,7 +391,7 @@ namespace Singularity.Apps.News {
             });
         }
 
-        private void fit_picture (Picture pic, Gdk.Texture tex) {
+        private void fit_picture (Picture pic, Sit.Texture tex) {
             int avail = text.get_width () - text.left_margin - text.right_margin - 8;
             if (avail < 100) avail = 640;
             int w = int.min (tex.width, avail);
@@ -411,7 +411,7 @@ namespace Singularity.Apps.News {
                 for (var child = text.get_first_child (); child != null; child = child.get_next_sibling ()) {
                     var pic = child as Picture;
                     if (pic == null) continue;
-                    var tex = pic.paintable as Gdk.Texture;
+                    var tex = pic.paintable as Sit.Texture;
                     if (tex != null) fit_picture (pic, tex);
                 }
                 return Source.REMOVE;
