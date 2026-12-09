@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using GLib;
 using Singularity;
 
@@ -22,7 +22,7 @@ namespace SingularityNewsWidget {
         }
         private WidgetSize[] _sizes;
 
-        public Gtk.Widget create_instance (string instance_id, WidgetSize size, Variant? config) {
+        public Sit.Widget create_instance (string instance_id, WidgetSize size, Variant? config) {
             return new HeadlinesInstance (size);
         }
     }
@@ -35,9 +35,9 @@ namespace SingularityNewsWidget {
         public bool unread;
     }
 
-    public class HeadlinesInstance : Gtk.Box {
-        private Gtk.Box list;
-        private Gtk.Label empty;
+    public class HeadlinesInstance : Sit.Box {
+        private Sit.Box list;
+        private Sit.Label empty;
         private FileMonitor? monitor;
         private string dir;
         private int limit;
@@ -52,21 +52,21 @@ namespace SingularityNewsWidget {
             vexpand = true;
             limit = size.h >= 4 ? 16 : 8;
 
-            var header = new Gtk.Label (_("Headlines"));
+            var header = new Sit.Label (_("Headlines"));
             header.add_css_class ("heading");
             header.halign = Align.START;
             header.margin_start = 14;
             header.margin_top = 10;
             append (header);
 
-            list = new Gtk.Box (Orientation.VERTICAL, 2);
+            list = new Sit.Box (Orientation.VERTICAL, 2);
             list.margin_start = 8;
             list.margin_end = 8;
             list.margin_bottom = 8;
             list.vexpand = true;
             append (list);
 
-            empty = new Gtk.Label (_("No feeds. Subscribe in News."));
+            empty = new Sit.Label (_("No feeds. Subscribe in News."));
             empty.add_css_class ("dim-label");
             empty.wrap = true;
             empty.justify = Justification.CENTER;
@@ -212,18 +212,18 @@ namespace SingularityNewsWidget {
             });
         }
 
-        private Gtk.Widget make_row (Headline h) {
-            var button = new Gtk.Button ();
+        private Sit.Widget make_row (Headline h) {
+            var button = new Sit.Button ();
             button.add_css_class ("flat");
             button.tooltip_text = h.title;
-            var box = new Gtk.Box (Orientation.VERTICAL, 1);
-            var title = new Gtk.Label (h.title);
+            var box = new Sit.Box (Orientation.VERTICAL, 1);
+            var title = new Sit.Label (h.title);
             title.xalign = 0;
             title.ellipsize = Pango.EllipsizeMode.END;
             if (h.unread) title.add_css_class ("heading");
             box.append (title);
             string when = relative (h.published);
-            var source = new Gtk.Label (when != "" ? "%s · %s".printf (h.source, when) : h.source);
+            var source = new Sit.Label (when != "" ? "%s · %s".printf (h.source, when) : h.source);
             source.xalign = 0;
             source.ellipsize = Pango.EllipsizeMode.END;
             source.add_css_class ("caption");
