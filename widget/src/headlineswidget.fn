@@ -230,9 +230,13 @@ fn sourceOf(feed jsondoc.Object) String {
     if title != "" return title
     const url = feed.GetStringMemberWithDefault("url", "")
     const parts = gio.ParseUri(url) else { return url }
-    match parts.Host {
-        Some(host): text.Copy(host)
-        None: url
+    hostOr(parts.Host, url)
+}
+
+fn hostOr(host Option<String>, fallback String) String {
+    match host {
+        Some(name): text.Copy(name)
+        None: text.Copy(fallback)
     }
 }
 

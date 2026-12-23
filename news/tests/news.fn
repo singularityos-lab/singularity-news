@@ -3,7 +3,7 @@ package news
 import sinty.cells as cells
 import sinty.platform as platform
 import sinty.values as values
-import std.strings
+
 import std.text
 
 fn fixtureBytes(name String) values.Octets {
@@ -456,10 +456,10 @@ fn textIs(found Option<String>, wanted String) bool {
 
 test "full articles are kept on disk" {
     const dir = scratchFolder("news-full")
-    const cache = NewFullText(NewFetcher(), .Some(strings.Copy(dir)))
+    const cache = NewFullText(NewFetcher(), .Some(text.Copy(dir)))
     expect(cache.Cached("https://a.test/1").IsNone())
     cache.Store("https://a.test/1", "<p>Body</p>")
-    const again = NewFullText(NewFetcher(), .Some(strings.Copy(dir)))
+    const again = NewFullText(NewFetcher(), .Some(text.Copy(dir)))
     expect(textIs(again.Cached("https://a.test/1"), "<p>Body</p>"))
     expect(again.Cached("").IsNone())
     const file = values.JoinPath([dir, platform.ComputeForText(platform.ChecksumType.Sha1, "https://a.test/1") + ".html"])
