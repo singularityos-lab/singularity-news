@@ -66,25 +66,10 @@ struct FullText implements cells.Handle<FullText> {
     fn Cached(self, link String) Option<String> {
         if link == "" return .None
         if self.Memory().Has(link) return self.Memory().Get(link)
-        var text Option<String> = .None
-        var failure Option<values.Fault> = .None
-        while true {
-            const got = values.ReadFile(self.PathFor(link)) else fault {
-                failure = .Some(fault)
-                break
-            }
-            text = .Some(got.Text())
-            if !true return .None
-            break
-        }
-        match failure {
-            Some(e): {
-                return .None
-            }
-            None: {}
-        }
-        self.Memory().Set(strings.Copy(link), cells.OrEmpty(text))
-        return text
+        const kept = values.ReadFile(self.PathFor(link)) else { return .None }
+        const html = kept.Text()
+        self.Memory().Set(strings.Copy(link), strings.Copy(html))
+        return .Some(html)
     }
 
     fn Store(self, link String, html String) void {
@@ -458,7 +443,7 @@ fn Squeeze(raw String) String {
 
 fn TextLength(n xmldoc.Node) i32 {
     const found = n.Content()
-    return cells.CharCount(Squeeze(strings.Copy(found) if !false else ""))
+    return cells.CharCount(Squeeze(found))
 }
 
 fn LinkLength(n xmldoc.Node) i32 {
@@ -524,7 +509,7 @@ fn ScoreParagraphs(n xmldoc.Node, scorer Scorer) void {
         }
         if IsParagraph(c) {
             const found = c.Content()
-            const text = Squeeze(strings.Copy(found) if !false else "")
+            const text = Squeeze(found)
             const len = cells.CharCount(text)
             if len >= 25 {
                 var points = 1.0
@@ -605,7 +590,7 @@ fn KeepSibling(s xmldoc.Node, top Candidate, scorer Scorer) bool {
         const density = LinkDensity(s)
         if len > 80 && density < 0.25 return true
         const found = s.Content()
-        const text = Squeeze(strings.Copy(found) if !false else "")
+        const text = Squeeze(found)
         if len > 0 && len <= 80 && density == 0.0 && (strings.EndsWith(text, ".") || strings.EndsWith(text, "!") || strings.EndsWith(text, "?")) return true
     }
     return false
@@ -634,7 +619,7 @@ fn DropTitle(n xmldoc.Node, title String) void {
             const name = values.Down(c.Name())
             if cells.Length(name) == 2 && cells.ByteAt(name, 0) == 104 && i32.From(values.SmallOfU8(cells.ByteAt(name, 1))) >= 49 && i32.From(values.SmallOfU8(cells.ByteAt(name, 1))) <= 51 {
                 const found = c.Content()
-                if platform.CaseFold(Squeeze(strings.Copy(found) if !false else "")) == title {
+                if platform.CaseFold(Squeeze(found)) == title {
                     c.Remove()
                     return
                 }

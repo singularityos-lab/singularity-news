@@ -494,6 +494,12 @@ fn showFirstWindow(&state newsState, context sinty.StartupContext) Result<void, 
 
 /// Runs News to its end.
 fn Run(args [String]) i32 {
+    var options = sinty.NewAppOptions("singularity-news")
+    options.Add("add-feed", "", Tr("Subscribe to a new feed"), "")
+    match options.Settle(args) {
+        Some(status): return status
+        None: {}
+    }
     sinty.RunApp<newsState>("dev.sinty.news", "singularity-news", Tr("News"), true, args, fn(host sinty.AppHost) newsState { newsState { app = NewNewsApp(host) } })
 }
 

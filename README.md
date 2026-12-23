@@ -8,10 +8,9 @@ News for the [Singularity Desktop Environment](https://github.com/singularityos-
 
 ## Requirements
 
-- [Meson](https://mesonbuild.com/) ≥ 1.0
-- [Vala](https://vala.dev/) compiler
-- GTK4, libgee-0.8, libsoup-3.0, json-glib-1.0, libxml-2.0
-- [libsingularity](https://github.com/singularityos-lab/libsingularity)
+- Foundation SDK
+- [Meson](https://mesonbuild.com/) ≥ 0.59 and Ninja
+- [SIT](https://github.com/singularityos-lab/sit) and [libsinty](https://github.com/singularityos-lab/libsinty)
 
 ## Build & Install
 
@@ -19,6 +18,18 @@ News for the [Singularity Desktop Environment](https://github.com/singularityos-
 meson setup build
 meson compile -C build
 meson install -C build
+```
+
+The Foundation workspace is at the repository root. Meson builds the
+`singularity-news` member by default. Distributors can pass an existing executable
+with `-Dfoundation_binary=/absolute/path/to/singularity-news`.
+
+## Tests
+
+The tests cover the feeds, the store and the reader without a display.
+
+```sh
+foundationc test news
 ```
 
 ## License
