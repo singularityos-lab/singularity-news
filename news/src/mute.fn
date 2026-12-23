@@ -1,0 +1,310 @@
+package news
+
+import sinty.cells
+import sinty.i18n
+import sinty.platform
+import sinty.values
+import std.text as strings
+
+enum MuteKind {
+    Contains
+    Word
+    Regex
+}
+
+methods MuteKind {
+    fn Value(self) i32 {
+        match self {
+            Contains: 0
+            Word: 1
+            Regex: 2
+        }
+    }
+
+    fn Prefix(self) String {
+        match self {
+            Word: {
+                return "word:"
+            }
+            Regex: {
+                return "regex:"
+            }
+            _: {
+                return "text:"
+            }
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn MuteKindOf(value i32) MuteKind {
+    if value == 1 return MuteKind.Word
+    if value == 2 return MuteKind.Regex
+    MuteKind.Contains
+}
+
+struct muteRuleData {
+    pattern String
+    kind MuteKind
+    folded String
+    regex platform.Regex
+}
+
+struct MuteRule implements cells.Handle<MuteRule> {
+    cell cells.Cell<muteRuleData>
+
+    fn Clone(self) MuteRule { MuteRule { cell = self.cell.Clone() } }
+
+    fn Same(self, other MuteRule) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Pattern(self) String { cells.Read(self.cell, fn(data muteRuleData) String { strings.Copy(data.pattern) }) }
+
+    fn SetPattern(self, value String) void { self.cell.Edit(fn(&data muteRuleData) void capture(value) { data.pattern = strings.Copy(value) }) }
+
+    fn Kind(self) MuteKind { cells.Read(self.cell, fn(data muteRuleData) MuteKind { data.kind }) }
+
+    fn SetKind(self, value MuteKind) void { self.cell.Edit(fn(&data muteRuleData) void capture(value) { data.kind = value }) }
+
+    fn Folded(self) String { cells.Read(self.cell, fn(data muteRuleData) String { strings.Copy(data.folded) }) }
+
+    fn SetFolded(self, value String) void { self.cell.Edit(fn(&data muteRuleData) void capture(value) { data.folded = strings.Copy(value) }) }
+
+    fn Regex(self) platform.Regex { cells.Read(self.cell, fn(data muteRuleData) platform.Regex { data.regex.Clone() }) }
+
+    fn SetRegex(self, value platform.Regex) void { self.cell.Edit(fn(&data muteRuleData) void capture(value) { data.regex = value.Clone() }) }
+
+    fn Valid(self) bool {
+        return self.Pattern() != "" && (self.Kind() != MuteKind.Regex || !self.Regex().IsNull())
+    }
+
+    fn Serialize(self) String {
+        return self.Kind().Prefix() + self.Pattern()
+    }
+
+    fn Matches(self, text String, foldedText String) bool {
+        if !self.Valid() return false
+        const subject = self.Kind()
+        match subject {
+            Regex: {
+                return self.Regex().Match(text).Matches()
+            }
+            Word: {
+                var from = 0
+                while true {
+                    const at = cells.IndexOf(foldedText, self.Folded(), from)
+                    if at < 0 return false
+                    const end = at + cells.Length(self.Folded())
+                    var left = true
+                    if at > 0 {
+                        var p = at
+                        var before u32 = 0
+                        discard cells.PreviousChar(foldedText, &p, &before)
+                        left = !MuteRuleWordChar(before)
+                    }
+                    const right = end >= cells.Length(foldedText) || !MuteRuleWordChar(cells.CharAt(foldedText, end))
+                    if left && right return true
+                    from = at + cells.Length(cells.CharText(cells.CharAt(foldedText, at)))
+                }
+            }
+            _: {
+                return strings.Contains(foldedText, self.Folded())
+            }
+        }
+        panic("not reached")
+    }
+
+    fn Describe(self) String {
+        const subject = self.Kind()
+        match subject {
+            Word: {
+                return i18n.Tr("Whole word")
+            }
+            Regex: {
+                return i18n.Tr("Regular expression")
+            }
+            _: {
+                return i18n.Tr("Contains")
+            }
+        }
+    }
+}
+
+fn NoMuteRule() MuteRule { MuteRule { cell = cells.NullCell<muteRuleData>() } }
+
+fn muteRuleFields() muteRuleData {
+
+    muteRuleData {
+        pattern = ""
+        kind = MuteKind.Contains
+        folded = ""
+        regex = platform.NoRegex()
+    }
+}
+
+fn freshMuteRule() MuteRule {
+
+    MuteRule { cell = cells.NewCell(muteRuleFields()) }
+}
+
+fn NewMuteRule(pattern String, kind MuteKind) MuteRule {
+    const made = freshMuteRule()
+    made.SetPattern(cells.Strip(pattern))
+    made.SetKind(kind)
+    made.SetFolded(platform.CaseFold(made.Pattern()))
+    if kind == MuteKind.Regex {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = platform.NewRegex(made.Pattern(), 1 | 8192) else fault {
+                failure = .Some(fault)
+                break
+            }
+            made.SetRegex(got.Clone())
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.RegexError") {
+                    const e = raised.Clone()
+                    made.SetRegex(platform.NoRegex())
+                } else {
+                }
+            }
+            None: {}
+        }
+    }
+    made
+}
+
+fn MuteRuleParse(entry String) MuteRule {
+    var kind = MuteKind.Contains
+    var body = strings.Copy(entry)
+    if strings.StartsWith(entry, "word:") {
+        kind = MuteKind.Word
+        body = cells.Substring(entry, 5, -1)
+    } else {
+        if strings.StartsWith(entry, "regex:") {
+            kind = MuteKind.Regex
+            body = cells.Substring(entry, 6, -1)
+        } else {
+            if strings.StartsWith(entry, "text:") {
+                body = cells.Substring(entry, 5, -1)
+            }
+        }
+    }
+    if cells.Strip(body) == "" return NoMuteRule()
+    return NewMuteRule(body, kind)
+}
+
+fn MuteRuleRegexProblem(pattern String) Option<String> {
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.NewRegex(pattern, 1) else fault {
+            failure = .Some(fault)
+            break
+        }
+        discard got
+        return .None
+    }
+    match failure {
+        Some(raised): {
+            if raised.Matches("GLib.RegexError") {
+                const e = raised.Clone()
+                return .Some(strings.Copy(e.Message))
+            } else {
+            }
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn MuteRuleWordChar(c u32) bool {
+    return cells.IsAlphanumeric(c) || c == 95
+}
+
+struct muteListData {
+    rules cells.List<MuteRule>
+}
+
+struct MuteList implements cells.Handle<MuteList> {
+    cell cells.Cell<muteListData>
+
+    fn Clone(self) MuteList { MuteList { cell = self.cell.Clone() } }
+
+    fn Same(self, other MuteList) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Rules(self) cells.List<MuteRule> { cells.Read(self.cell, fn(data muteListData) cells.List<MuteRule> { data.rules.Clone() }) }
+
+    fn SetRules(self, value cells.List<MuteRule>) void { self.cell.Edit(fn(&data muteListData) void capture(value) { data.rules = value.Clone() }) }
+
+    fn IsEmpty(self) bool {
+        return self.Rules().Size() == 0
+    }
+
+    fn Contains(self, rule MuteRule) bool {
+        for r in self.Rules().Items() {
+            if r.Kind() == rule.Kind() && platform.CaseFold(r.Pattern()) == platform.CaseFold(rule.Pattern()) return true
+        }
+        return false
+    }
+
+    fn ToStrv(self) cells.List<String> {
+        var outV = cells.Texts()
+        for r in self.Rules().Items() {
+            outV.Add(r.Serialize())
+        }
+        return outV.Copy()
+    }
+
+    fn MatchText(self, text String) MuteRule {
+        if self.Rules().Size() == 0 return NoMuteRule()
+        const folded = platform.CaseFold(text)
+        for r in self.Rules().Items() {
+            if r.Matches(text, folded) return r
+        }
+        return NoMuteRule()
+    }
+
+    fn Match(self, a Article) MuteRule {
+        if self.Rules().Size() == 0 return NoMuteRule()
+        return self.MatchText(a.MutingText())
+    }
+}
+
+fn NoMuteList() MuteList { MuteList { cell = cells.NullCell<muteListData>() } }
+
+fn muteListFields() muteListData {
+
+    muteListData {
+        rules = cells.Handles<MuteRule>()
+    }
+}
+
+fn freshMuteList() MuteList {
+
+    MuteList { cell = cells.NewCell(muteListFields()) }
+}
+
+fn NewMuteList() MuteList {
+    const made = freshMuteList()
+    made
+}
+
+fn NewMuteListFromStrv(entries cells.List<String>) MuteList {
+    const made = freshMuteList()
+    for e in entries.Items() {
+        const r = MuteRuleParse(e)
+        if !r.IsNull() && !made.Contains(r) {
+            made.Rules().Add(r.Clone())
+        }
+    }
+    made
+}

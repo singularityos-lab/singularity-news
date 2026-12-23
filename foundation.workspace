@@ -1,0 +1,4 @@
+format foundation.workspace/v1
+member news news library
+member singularity-news singularity-news
+member widget widget library

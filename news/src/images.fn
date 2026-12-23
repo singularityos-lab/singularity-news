@@ -1,0 +1,227 @@
+package news
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.bytes
+import std.format
+import std.text as strings
+
+struct imageCacheData {
+    session appcore.HttpSession
+    dir String
+    memory cells.Map<String, sit.Texture>
+    order cells.List<String>
+    failed cells.Set<String>
+    local cells.Map<String, String>
+    active i32
+    waiting cells.List<fibers.Fiber>
+}
+
+struct ImageCache implements cells.Handle<ImageCache> {
+    cell cells.Cell<imageCacheData>
+
+    fn Clone(self) ImageCache { ImageCache { cell = self.cell.Clone() } }
+
+    fn Same(self, other ImageCache) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Session(self) appcore.HttpSession { cells.Read(self.cell, fn(data imageCacheData) appcore.HttpSession { data.session.Clone() }) }
+
+    fn SetSession(self, value appcore.HttpSession) void { self.cell.Edit(fn(&data imageCacheData) void capture(value) { data.session = value.Clone() }) }
+
+    fn Dir(self) String { cells.Read(self.cell, fn(data imageCacheData) String { strings.Copy(data.dir) }) }
+
+    fn SetDir(self, value String) void { self.cell.Edit(fn(&data imageCacheData) void capture(value) { data.dir = strings.Copy(value) }) }
+
+    fn Memory(self) cells.Map<String, sit.Texture> { cells.Read(self.cell, fn(data imageCacheData) cells.Map<String, sit.Texture> { data.memory.Clone() }) }
+
+    fn SetMemory(self, value cells.Map<String, sit.Texture>) void { self.cell.Edit(fn(&data imageCacheData) void capture(value) { data.memory = value.Clone() }) }
+
+    fn Order(self) cells.List<String> { cells.Read(self.cell, fn(data imageCacheData) cells.List<String> { data.order.Clone() }) }
+
+    fn SetOrder(self, value cells.List<String>) void { self.cell.Edit(fn(&data imageCacheData) void capture(value) { data.order = value.Clone() }) }
+
+    fn Failed(self) cells.Set<String> { cells.Read(self.cell, fn(data imageCacheData) cells.Set<String> { data.failed.Clone() }) }
+
+    fn SetFailed(self, value cells.Set<String>) void { self.cell.Edit(fn(&data imageCacheData) void capture(value) { data.failed = value.Clone() }) }
+
+    fn Local(self) cells.Map<String, String> { cells.Read(self.cell, fn(data imageCacheData) cells.Map<String, String> { data.local.Clone() }) }
+
+    fn SetLocal(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data imageCacheData) void capture(value) { data.local = value.Clone() }) }
+
+    fn Active(self) i32 { cells.Read(self.cell, fn(data imageCacheData) i32 { data.active }) }
+
+    fn SetActive(self, value i32) void { self.cell.Edit(fn(&data imageCacheData) void capture(value) { data.active = value }) }
+
+    fn Waiting(self) cells.List<fibers.Fiber> { cells.Read(self.cell, fn(data imageCacheData) cells.List<fibers.Fiber> { data.waiting.Clone() }) }
+
+    fn SetWaiting(self, value cells.List<fibers.Fiber>) void { self.cell.Edit(fn(&data imageCacheData) void capture(value) { data.waiting = value.Clone() }) }
+
+    fn Prune(self, maxAgeDays i32) void {
+        const limit = values.RealMicros() / 1000000 - i64.From(maxAgeDays) * 86400
+        const names = values.ListDirectory(self.Dir()) else { return }
+        for name in names.Items() {
+            const path = values.JoinPath([self.Dir(), name])
+            const stamp = sinty.ReadFileStamp(path) else { continue }
+            if stamp.Seconds < limit { discard values.RemoveFile(path) }
+        }
+    }
+
+    fn Remember(self, key String, tex sit.Texture) void {
+        self.Memory().Set(strings.Copy(key), tex)
+        discard self.Order().Remove(key)
+        self.Order().Add(strings.Copy(key))
+        while self.Order().Size() > ImageCacheMaxMemory() {
+            const old = self.Order().RemoveAt(0)
+            discard self.Memory().Unset(old)
+        }
+    }
+
+    fn RegisterLocal(self, files cells.Map<String, String>) void {
+        for key in files.Keys().Items() {
+            const entry = files.At(key)
+            self.Local().Set(strings.Copy(key), strings.Copy(entry))
+            discard self.Failed().Remove(key)
+        }
+    }
+
+    fn FetchBytes(self, url String, cancel streams.Cancellable) values.Octets {
+        const path = self.Download(url, cancel) else { return values.NoOctets() }
+        const data = values.ReadFile(path) else { return values.NoOctets() }
+        data
+    }
+
+    fn Download(self, url String, cancel streams.Cancellable) Option<String> {
+        if self.Local().Has(url) && values.FileExists(cells.OrEmpty(self.Local().Get(url))) return self.Local().Get(url)
+        const path = values.JoinPath([self.Dir(), platform.ComputeForText(platform.ChecksumType.Sha1, url)])
+        if values.FileExists(path) return .Some(strings.Copy(path))
+        if self.Active() >= ImageCacheMaxActive() {
+            self.Waiting().Add(fibers.Current())
+            fibers.Pause()
+        }
+        self.SetActive(self.Active() + 1)
+        const arrived = self.request(url, path, cancel)
+        self.SetActive(self.Active() - 1)
+        if !self.Waiting().IsEmpty() {
+            self.Waiting().RemoveAt(0).Resume()
+        }
+        return .Some(path) if arrived else .None
+    }
+
+    fn request(self, url String, path String, cancel streams.Cancellable) bool {
+        const limit = 24 * 1024 * 1024
+        const msg = appcore.NewHttpMessage("GET", url)
+        if msg.IsNull() return false
+        const got = FetcherReadLimited(self.Session(), msg, i64.From(limit), cancel) else { return false }
+        if msg.StatusCode() < 200 || msg.StatusCode() >= 300 || got.Size() == 0 || got.Size() >= limit return false
+        const place = strings.Copy(path)
+        const body = got.ToBytes()
+        fibers.InWorker<bool>(fn() bool capture($place, $body) { writePicture(place, body) })
+    }
+
+    fn Load(self, url String, size i32, cover bool, cancel streams.Cancellable) Option<sit.Texture> {
+        if url == "" return .None
+        const key = format.I32(size) + ":" + ("c" if cover else "f") + ":" + url
+        const kept = self.Memory().Get(key)
+        if kept.IsSome() return kept
+        if self.Failed().Has(url) return .None
+        const path = self.Download(url, cancel)
+        if path.IsNone() {
+            if cancel.IsNull() || !cancel.IsCancelled() {
+                discard self.Failed().Add(strings.Copy(url))
+            }
+            return .None
+        }
+        const place = cells.OrEmpty(path)
+        const decoded = fibers.InWorker<Option<sinty.ScaledImage>>(fn() Option<sinty.ScaledImage> capture($place, size, cover) { decodePicture(place, size, cover) })
+        const pixbuf = decoded else {
+            discard self.Failed().Add(strings.Copy(url))
+            return .None
+        }
+        const tex = sinty.ScaledImageTexture(pixbuf) else {
+            discard self.Failed().Add(strings.Copy(url))
+            return .None
+        }
+        self.Remember(key, tex)
+        .Some(tex)
+    }
+}
+
+fn NoImageCache() ImageCache { ImageCache { cell = cells.NullCell<imageCacheData>() } }
+
+fn imageCacheFields() imageCacheData {
+
+    imageCacheData {
+        session = appcore.NoHttpSession()
+        dir = ""
+        memory = cells.TextMap<sit.Texture>(fn(value sit.Texture) sit.Texture { value })
+        order = cells.Texts()
+        failed = cells.TextSet()
+        local = cells.TextTable()
+        active = 0
+        waiting = waitingWork()
+    }
+}
+
+fn freshImageCache() ImageCache {
+
+    ImageCache { cell = cells.NewCell(imageCacheFields()) }
+}
+
+fn NewImageCache() ImageCache {
+    const made = freshImageCache()
+    made.SetSession(appcore.NewHttpSession())
+    made.Session().SetUserAgent("SingularityNews/0.1 (+https://github.com/singularityos-lab)")
+    made.Session().SetTimeout(30)
+    made.SetDir(values.JoinPath([values.UserCacheDirectory(), "singularity-news", "images"]))
+    discard values.MakeDirectories(made.Dir())
+    made
+}
+
+fn ImageCacheMaxActive() i32 { 6 }
+
+fn ImageCacheMaxMemory() i32 { 240 }
+
+@threadlocal
+var imageCacheInstanceKept ImageCache = NoImageCache()
+
+fn ImageCacheInstance() ImageCache { imageCacheInstanceKept.With(fn(value ImageCache) ImageCache { value.Clone() }) }
+
+fn SetImageCacheInstance(fresh ImageCache) void {
+    imageCacheInstanceKept.Edit(fn(&value ImageCache) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn ImageCacheGetDefault() ImageCache {
+    if ImageCacheInstance().IsNull() {
+        SetImageCacheInstance(NewImageCache())
+    }
+    return ImageCacheInstance()
+}
+
+fn writePicture(path String, body bytes.Bytes) bool {
+    const written = values.WriteFile(path, values.OctetsOfBytes(body)) else { return false }
+    written
+}
+
+fn decodePicture(path String, size i32, cover bool) Option<sinty.ScaledImage> {
+    const found = sit.ProbeImageSize(path) else { return .None }
+    const w = found.Width
+    const h = found.Height
+    if w <= 0 || h <= 0 || i64.From(w) * i64.From(h) > 100000000 return .None
+    var scale = f64.From(size) / f64.From(numeric.MinInt(w, h)) if cover else f64.From(size) / f64.From(numeric.MaxInt(w, h))
+    if scale > 1.0 { scale = 1.0 }
+    const tw = numeric.MaxInt(1, values.IntOfF64(f64.From(w) * scale))
+    const th = numeric.MaxInt(1, values.IntOfF64(f64.From(h) * scale))
+    const image = sinty.LoadScaledImage(path, tw, th, false) else { return .None }
+    .Some(image)
+}

@@ -1,0 +1,464 @@
+package news
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.streams
+import sinty.values
+import sit
+import std.text as strings
+import texts
+
+struct addFeedData {
+    store Store
+    fetcher Fetcher
+    choice Option<sinty.SelectionRow>
+    choices cells.List<FeedLink>
+    busy bool
+    cancel streams.Cancellable
+    addedEvent cells.Signal<feedAdded>
+}
+
+struct feedAdded {
+    feed Feed
+    parsed ParsedFeed
+    fetched FetchResult
+}
+
+struct addFeedParts {
+    dialog sinty.ConfirmDialog
+    group sinty.PreferencesGroup
+    address sinty.EntryRow
+    folder sinty.SelectionRow
+    spinner sit.Spinner
+    hint sit.Label
+}
+
+/// Asks for a feed or a website, looks for its feed and follows it.
+struct AddFeedDialog {
+    parts addFeedParts
+    cell cells.Cell<addFeedData>
+
+    fn Clone(self) AddFeedDialog { AddFeedDialog { parts = self.parts cell = self.cell.Clone() } }
+
+    fn Window(self) sit.Window { self.parts.dialog.Dialog.Window }
+
+    /// Runs a handler with the feed that was followed and what its address answered.
+    fn OnAdded(self, $handler fn(Feed, ParsedFeed, FetchResult) void) u64 {
+        const event = cells.Read(self.cell, fn(data addFeedData) cells.Signal<feedAdded> { data.addedEvent.Clone() })
+        event.Connect(fn(value feedAdded) void capture($handler) { handler(value.feed, value.parsed, value.fetched) })
+    }
+
+    fn Present(self) void { self.parts.dialog.Present() }
+
+    fn store(self) Store { cells.Read(self.cell, fn(data addFeedData) Store { data.store.Clone() }) }
+
+    fn choice(self) Option<sinty.SelectionRow> { cells.Read(self.cell, fn(data addFeedData) Option<sinty.SelectionRow> { data.choice }) }
+
+    fn setBusy(self, busy bool) void { self.cell.Edit(fn(&data addFeedData) void capture(busy) { data.busy = busy }) }
+
+    fn stop(self) void {
+        const cancel = cells.Read(self.cell, fn(data addFeedData) streams.Cancellable { data.cancel.Clone() })
+        if !cancel.IsNull() { cancel.Cancel() }
+    }
+
+    fn addressChanged(self) void {
+        match self.choice() {
+            Some(row): self.parts.group.RemoveRow(row.Row())
+            None: {}
+        }
+        self.cell.Edit(fn(&data addFeedData) void {
+            data.choice = .None
+            data.choices = cells.Handles<FeedLink>()
+        })
+        self.validate()
+    }
+
+    fn validate(self) void {
+        const typed = self.parts.address.Text()
+        const url = NormalizeAddress(typed)
+        const busy = cells.Read(self.cell, fn(data addFeedData) bool { data.busy })
+        self.parts.dialog.SetPrimarySensitive(url != "" && !busy)
+        if busy return
+        self.showHint(self.hintFor(typed, url), false)
+    }
+
+    fn hintFor(self, typed String, url String) String {
+        if cells.Strip(typed) == "" return i18n.Tr("For example example.com or https://example.com/feed.xml")
+        if url == "" return i18n.Tr("Not a web address.")
+        if !self.store().FeedByUrl(url).IsNull() return i18n.Tr("Already following this feed.")
+        ""
+    }
+
+    fn showHint(self, text String, working bool) void {
+        self.parts.hint.SetLabel(text)
+        self.parts.spinner.SetVisible(working)
+        self.parts.spinner.SetSpinning(working)
+        if working { self.parts.hint.RemoveCssClass("error") }
+    }
+
+    fn showError(self, text String) void {
+        self.showHint(text, false)
+        self.parts.hint.AddCssClass("error")
+    }
+
+    fn folderName(self) String {
+        const chosen = self.parts.folder.CurrentValue()
+        "" if chosen == i18n.Tr("No Folder") else chosen
+    }
+
+    fn chosenAddress(self) String {
+        const typed = NormalizeAddress(self.parts.address.Text())
+        const row = self.choice() else { return typed }
+        const wanted = row.CurrentValue()
+        const choices = cells.Read(self.cell, fn(data addFeedData) cells.List<FeedLink> { data.choices.Clone() })
+        var url = typed
+        for l in choices.Items() {
+            if labelFor(l) == wanted { url = l.Url() }
+        }
+        url
+    }
+
+    fn start(self) void {
+        const url = self.chosenAddress()
+        if url == "" return
+        if !self.store().FeedByUrl(url).IsNull() {
+            self.showError(i18n.Tr("Already following this feed."))
+            return
+        }
+        const cancel = streams.NewCancellable()
+        self.cell.Edit(fn(&data addFeedData) void capture(cancel) {
+            data.busy = true
+            data.cancel = cancel.Clone()
+        })
+        self.parts.dialog.SetPrimarySensitive(false)
+        self.parts.address.AsWidget().SetSensitive(false)
+        self.showHint(i18n.Tr("Looking for the feed…"), true)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner, $url, $cancel) { owner.look(url, cancel) })
+    }
+
+    fn look(self, url String, cancel streams.Cancellable) void {
+        const fetcher = cells.Read(self.cell, fn(data addFeedData) Fetcher { data.fetcher.Clone() })
+        const found = fetcher.Resolve(url, cancel) else fault {
+            self.setBusy(false)
+            if cancel.IsCancelled() || fault.Matches("GLib.IOError.CANCELLED") return
+            self.parts.address.AsWidget().SetSensitive(true)
+            self.showError(fault.Message)
+            self.parts.dialog.SetPrimarySensitive(true)
+            return
+        }
+        self.setBusy(false)
+        if cancel.IsCancelled() return
+        self.parts.address.AsWidget().SetSensitive(true)
+        if found.Feed().IsNull() {
+            self.offerChoices(found.Choices())
+            return
+        }
+        const store = self.store()
+        if !store.FeedByUrl(found.Url()).IsNull() {
+            self.showError(i18n.Tr("Already following this feed."))
+            self.parts.dialog.SetPrimarySensitive(true)
+            return
+        }
+        const feed = store.AddFeed(found.Url(), found.Feed().Title(), found.Feed().SiteUrl(), self.folderName())
+        const event = cells.Read(self.cell, fn(data addFeedData) cells.Signal<feedAdded> { data.addedEvent.Clone() })
+        event.Emit(feedAdded { feed = feed parsed = found.Feed() fetched = found.Fetch() })
+        self.parts.dialog.CloseDialog()
+    }
+
+    fn offerChoices(self, links cells.List<FeedLink>) void {
+        match self.choice() {
+            Some(row): self.parts.group.RemoveRow(row.Row())
+            None: {}
+        }
+        var labels = texts.NewList()
+        for l in links.Items() { labels.Append(labelFor(l)) }
+        const row = sinty.NewSelectionRow(i18n.Tr("Feed"), labels, labels.At(0))
+        row.OnSelected(fn(value String) void capture(row) { row.SetCurrentValue(value) })
+        row.Expander.SetExpanded(true)
+        self.cell.Edit(fn(&data addFeedData) void capture(row, links) {
+            data.choice = .Some(row)
+            data.choices = links.Clone()
+        })
+        self.parts.group.AddRow(row.Row())
+        self.showHint(i18n.Tr("Several feeds on this website."), false)
+        self.parts.dialog.SetPrimarySensitive(true)
+    }
+}
+
+
+fn labelFor(l FeedLink) String { l.Title() + " (" + l.Url() + ")" if l.Title() != "" else l.Url() }
+
+/// Keeps room for two lines so that the dialog does not jump when the hint changes.
+fn reserveHint(hint sit.Label) void {
+    var layout = hint.CreatePangoLayout("X\nX")
+    const size = layout.PixelSize()
+    hint.SetSizeRequest(-1, size.Height)
+}
+
+fn NewAddFeedDialog(app sit.Application, store Store, fetcher Fetcher, initial String) AddFeedDialog {
+    const dialog = sinty.NewApplicationConfirmDialog(app, i18n.Tr("Add Feed"), "", i18n.Tr("A feed address or a website with a feed."), i18n.Tr("Add"), .Suggested)
+    dialog.SetClosesOnPrimary(false)
+    const group = sinty.NewPreferencesGroup("")
+    const address = sinty.NewEntryRow(i18n.Tr("Address"), initial)
+    group.AddRow(address.Row)
+    var names = texts.NewList()
+    names.Append(i18n.Tr("No Folder"))
+    for f in store.Folders().Items() { names.Append(strings.Copy(f)) }
+    const folder = sinty.NewSelectionRow(i18n.Tr("Folder"), names, names.At(0))
+    folder.OnSelected(fn(value String) void capture(folder) { folder.SetCurrentValue(value) })
+    group.AddRow(folder.Row())
+    dialog.CustomArea().Append(group.Root)
+    const status = sit.NewBox(.Horizontal, 8)
+    status.SetHalign(.Center)
+    const spinner = sit.NewSpinner()
+    spinner.SetVisible(false)
+    status.Append(spinner)
+    const hint = sit.NewLabel("")
+    hint.SetWrap(true)
+    hint.SetMaxWidthChars(44)
+    hint.SetJustify(.Center)
+    hint.AddCssClass("dim-label")
+    hint.AddCssClass("caption")
+    hint.SetValign(.Start)
+    discard hint.OnMap(fn() void capture(hint) { reserveHint(hint) })
+    status.Append(hint)
+    dialog.CustomArea().Append(status)
+    const made = AddFeedDialog {
+        parts = addFeedParts { dialog = dialog group = group address = address folder = folder spinner = spinner hint = hint }
+        cell = cells.NewCell(addFeedData {
+            store = store.Clone() fetcher = fetcher.Clone() choice = .None choices = cells.Handles<FeedLink>()
+            busy = false cancel = streams.NoCancellable() addedEvent = cells.NewSignal<feedAdded>()
+        })
+    }
+    const changed = made.Clone()
+    address.OnChanged(fn() void capture($changed) { changed.addressChanged() })
+    const activated = made.Clone()
+    address.OnEntryActivated(fn() void capture($activated) {
+        if activated.parts.dialog.PrimarySensitive() { activated.start() }
+    })
+    const answered = made.Clone()
+    dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture($answered) {
+        match response {
+            Primary: answered.start()
+            _: answered.stop()
+        }
+    })
+    made.validate()
+    made
+}
+
+struct mutedWordsParts {
+    dialog sinty.AppDialog
+    entry sinty.EntryRow
+    kind sinty.Switcher
+    hint sit.Label
+    add sit.Button
+    list sit.Box
+}
+
+/// Edits the words that mute an article.
+struct MutedWordsDialog {
+    parts mutedWordsParts
+    settings appcore.Settings
+
+    fn Clone(self) MutedWordsDialog { MutedWordsDialog { parts = self.parts settings = self.settings.Clone() } }
+
+    fn Window(self) sit.Window { self.parts.dialog.Window }
+
+    fn Present(self) void { self.parts.dialog.Window.Present() }
+
+    fn currentKind(self) MuteKind {
+        const active = self.parts.kind.Active()
+        if active == "word" return .Word
+        if active == "regex" return .Regex
+        .Contains
+    }
+
+    fn currentList(self) MuteList { NewMuteListFromStrv(self.settings.GetStrv("muted-words")) }
+
+    fn refuse(self, reason String, wrong bool) void {
+        self.parts.hint.SetLabel(reason)
+        if wrong { self.parts.hint.AddCssClass("error") }
+        self.parts.add.SetSensitive(false)
+    }
+
+    fn validate(self) void {
+        const text = cells.Strip(self.parts.entry.Text())
+        const kind = self.currentKind()
+        self.parts.hint.RemoveCssClass("error")
+        if text == "" {
+            self.refuse(i18n.Tr("For example (spoiler|leak)s?") if kind == MuteKind.Regex else i18n.Tr("Matching ignores upper and lower case."), false)
+            return
+        }
+        if kind == MuteKind.Regex {
+            match MuteRuleRegexProblem(text) {
+                Some(problem): {
+                    self.refuse(problem, true)
+                    return
+                }
+                None: {}
+            }
+        }
+        if self.currentList().Contains(NewMuteRule(text, kind)) {
+            self.refuse(i18n.Tr("This is already muted."), false)
+            return
+        }
+        self.parts.hint.SetLabel(i18n.Fill1(i18n.Tr("Only whole words match, so %s does not match longer words."), text) if kind == MuteKind.Word else "")
+        self.parts.add.SetSensitive(true)
+    }
+
+    fn addCurrent(self) void {
+        if !self.parts.add.GetSensitive() return
+        const list = self.currentList()
+        list.Rules().Add(NewMuteRule(cells.Strip(self.parts.entry.Text()), self.currentKind()))
+        discard self.settings.SetStrv("muted-words", list.ToStrv())
+        self.parts.entry.SetText("")
+        discard self.parts.entry.GrabFocus()
+    }
+
+    fn unmute(self, rule MuteRule) void {
+        const keep = NewMuteList()
+        for x in self.currentList().Rules().Items() {
+            if x.Kind() == rule.Kind() && x.Pattern() == rule.Pattern() continue
+            keep.Rules().Add(x.Clone())
+        }
+        discard self.settings.SetStrv("muted-words", keep.ToStrv())
+    }
+
+    fn rebuild(self) void {
+        while true {
+            const child = self.parts.list.GetFirstChild() else { break }
+            self.parts.list.Remove(child)
+        }
+        const list = self.currentList()
+        const group = sinty.NewPreferencesGroup(i18n.Tr("Muted"))
+        if list.IsEmpty() { group.AddRow(sinty.NewActionRow(i18n.Tr("Nothing Is Muted"), i18n.Tr("No words.")).Row) }
+        for r in list.Rules().Items() {
+            const row = sinty.NewActionRow(r.Pattern(), r.Describe())
+            const remove = sit.NewButtonFromIconName("user-trash-symbolic")
+            remove.AddCssClass("flat")
+            remove.AddCssClass("circular")
+            remove.SetValign(.Center)
+            remove.SetTooltipText(i18n.Tr("Unmute"))
+            remove.UpdateProperty(.Label, sit.AccessibleString(i18n.Fill1(i18n.Tr("Unmute %s"), r.Pattern())))
+            const owner = self.Clone()
+            const rule = r.Clone()
+            discard remove.OnClicked(fn() void capture($owner, $rule) { owner.unmute(rule) })
+            row.AddSuffix(remove)
+            group.AddRow(row.Row)
+        }
+        self.parts.list.Append(group.Root)
+        self.validate()
+    }
+}
+
+fn NewMutedWordsDialog(app sit.Application, settings appcore.Settings) MutedWordsDialog {
+    const dialog = sinty.NewApplicationDialog(.Some(app), i18n.Tr("Muted Words"), 480, false)
+    dialog.Window.SetDefaultSize(480, 600)
+    const box = sit.NewBox(.Vertical, 18)
+    box.SetMarginTop(18)
+    box.SetMarginBottom(24)
+    box.SetMarginStart(24)
+    box.SetMarginEnd(24)
+    const intro = sit.NewLabel(i18n.Tr("Articles that mention these words are hidden or dimmed, as chosen in Settings."))
+    intro.SetWrap(true)
+    intro.SetXalign(0.0)
+    intro.AddCssClass("dim-label")
+    box.Append(intro)
+    const adding = sinty.NewPreferencesGroup(i18n.Tr("Add a Word or Phrase"))
+    const entry = sinty.NewEntryRow(i18n.Tr("Word, Phrase or Pattern"), "")
+    adding.AddRow(entry.Row)
+    box.Append(adding.Root)
+    const kind = sinty.NewSegmentedControl()
+    kind.AddOption("text", i18n.Tr("Contains"))
+    kind.AddOption("word", i18n.Tr("Whole Word"))
+    kind.AddOption("regex", i18n.Tr("Regular Expression"))
+    kind.SetActive("text")
+    box.Append(kind.Root)
+    const line = sit.NewBox(.Horizontal, 12)
+    const hint = sit.NewLabel("")
+    hint.SetWrap(true)
+    hint.SetXalign(0.0)
+    hint.SetHexpand(true)
+    hint.AddCssClass("caption")
+    hint.AddCssClass("dim-label")
+    line.Append(hint)
+    const add = sit.NewButtonWithLabel(i18n.Tr("Mute"))
+    add.AddCssClass("pill")
+    add.AddCssClass("suggested-action")
+    add.SetValign(.Center)
+    line.Append(add)
+    box.Append(line)
+    const list = sit.NewBox(.Vertical, 0)
+    box.Append(list)
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    scroll.SetChild(box)
+    dialog.Content.Append(scroll)
+    const made = MutedWordsDialog {
+        parts = mutedWordsParts { dialog = dialog entry = entry kind = kind hint = hint add = add list = list }
+        settings = settings.Clone()
+    }
+    const picked = made.Clone()
+    kind.OnSelected(fn(name String) void capture($picked) {
+        discard name
+        picked.validate()
+    })
+    const pressed = made.Clone()
+    discard add.OnClicked(fn() void capture($pressed) { pressed.addCurrent() })
+    const changed = made.Clone()
+    entry.OnChanged(fn() void capture($changed) { changed.validate() })
+    const activated = made.Clone()
+    entry.OnEntryActivated(fn() void capture($activated) { activated.addCurrent() })
+    const watching = made.Clone()
+    const watch = settings.OnChanged("muted-words", fn(key String) void capture($watching) {
+        discard key
+        watching.rebuild()
+    })
+    const watched = settings.Clone()
+    discard dialog.Window.OnDestroy(fn() void capture($watched, watch) { watched.Disconnect(watch) })
+    made.rebuild()
+    made
+}
+
+/// Asks for a name and hands it over once it is confirmed.
+fn AskName(app sit.Application, parent sit.Window, title String, label String, initial String, command String, $done fn(String) void) void {
+    const dlg = sinty.NewApplicationConfirmDialog(app, title, "", "", command, .Suggested)
+    dlg.Dialog.Window.SetTransientFor(parent)
+    const group = sinty.NewPreferencesGroup("")
+    const entry = sinty.NewEntryRow(label, initial)
+    group.AddRow(entry.Row)
+    dlg.CustomArea().Append(group.Root)
+    dlg.SetPrimarySensitive(cells.Strip(initial) != "")
+    entry.OnChanged(fn() void capture(dlg, entry) { dlg.SetPrimarySensitive(cells.Strip(entry.Text()) != "") })
+    const named = cells.NewSignal<String>()
+    discard named.Connect($done)
+    const typed = named.Clone()
+    entry.OnEntryActivated(fn() void capture(dlg, entry, $typed) {
+        const name = cells.Strip(entry.Text())
+        if name == "" return
+        dlg.CloseDialog()
+        typed.Emit(name)
+    })
+    dlg.OnResponse(fn(response sinty.ConfirmResponse) void capture(entry, $named) {
+        match response {
+            Primary: named.Emit(cells.Strip(entry.Text()))
+            _: {}
+        }
+    })
+    dlg.Present()
+    discard entry.GrabFocus()
+}
+
+/// Tells that something went wrong.
+fn ShowError(app sit.Application, parent sit.Window, title String, message String) void {
+    const dlg = sinty.NewApplicationConfirmDialog(app, title, "dialog-error", message, i18n.Tr("OK"), .Suggested)
+    dlg.SetHasCancel(false)
+    dlg.Dialog.Window.SetTransientFor(parent)
+    dlg.Present()
+}

@@ -1,0 +1,161 @@
+package news
+
+import sinty.cells
+import sinty.i18n
+import sinty.platform
+import sinty.values
+import sinty.xmldoc
+import std.text as strings
+
+struct opmlEntryData {
+    title String
+    xmlUrl String
+    htmlUrl String
+    folder String
+}
+
+struct OpmlEntry implements cells.Handle<OpmlEntry> {
+    cell cells.Cell<opmlEntryData>
+
+    fn Clone(self) OpmlEntry { OpmlEntry { cell = self.cell.Clone() } }
+
+    fn Same(self, other OpmlEntry) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data opmlEntryData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data opmlEntryData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn XmlUrl(self) String { cells.Read(self.cell, fn(data opmlEntryData) String { strings.Copy(data.xmlUrl) }) }
+
+    fn SetXmlUrl(self, value String) void { self.cell.Edit(fn(&data opmlEntryData) void capture(value) { data.xmlUrl = strings.Copy(value) }) }
+
+    fn HtmlUrl(self) String { cells.Read(self.cell, fn(data opmlEntryData) String { strings.Copy(data.htmlUrl) }) }
+
+    fn SetHtmlUrl(self, value String) void { self.cell.Edit(fn(&data opmlEntryData) void capture(value) { data.htmlUrl = strings.Copy(value) }) }
+
+    fn Folder(self) String { cells.Read(self.cell, fn(data opmlEntryData) String { strings.Copy(data.folder) }) }
+
+    fn SetFolder(self, value String) void { self.cell.Edit(fn(&data opmlEntryData) void capture(value) { data.folder = strings.Copy(value) }) }
+}
+
+fn NoOpmlEntry() OpmlEntry { OpmlEntry { cell = cells.NullCell<opmlEntryData>() } }
+
+fn opmlEntryFields() opmlEntryData {
+
+    opmlEntryData {
+        title = ""
+        xmlUrl = ""
+        htmlUrl = ""
+        folder = ""
+    }
+}
+
+fn freshOpmlEntry() OpmlEntry {
+
+    OpmlEntry { cell = cells.NewCell(opmlEntryFields()) }
+}
+
+fn NewOpmlEntry(title String, xmlUrl String, htmlUrl String, folder String) OpmlEntry {
+    const made = freshOpmlEntry()
+    made.SetTitle(strings.Copy(title))
+    made.SetXmlUrl(strings.Copy(xmlUrl))
+    made.SetHtmlUrl(strings.Copy(htmlUrl))
+    made.SetFolder(strings.Copy(folder))
+    made
+}
+
+fn Prop(n xmldoc.Node, name String) String {
+    const v = n.Prop(name)
+    return cells.Strip(cells.OrEmpty(v)) if !v.IsNone() else ""
+}
+
+fn OpmlWalk(n xmldoc.Node, folder String, outList cells.List<OpmlEntry>) void {
+    var c = n.Children()
+    while !c.IsNull() {
+        if c.Kind() != xmldoc.ElementNode() || c.Name() != "outline" {
+            c = c.Next()
+            continue
+        }
+        var url = Prop(c, "xmlUrl")
+        if url == "" {
+            url = Prop(c, "xmlurl")
+        }
+        var title = Prop(c, "title")
+        if title == "" {
+            title = Prop(c, "text")
+        }
+        if url != "" {
+            outList.Add(NewOpmlEntry(strings.Copy(title) if title != "" else strings.Copy(url), url, Prop(c, "htmlUrl"), folder))
+            c = c.Next()
+            continue
+        }
+        OpmlWalk(c, strings.Copy(title) if title != "" else strings.Copy(folder), outList)
+        c = c.Next()
+    }
+}
+
+fn OpmlParse(data String) Result<cells.List<OpmlEntry>, values.Fault> {
+    const list = cells.Handles<OpmlEntry>()
+    const text = cells.Strip(data)
+    const doc = xmldoc.Parse(text, ((xmldoc.Recover() | xmldoc.NoNet()) | xmldoc.NoError()) | xmldoc.NoWarning())
+    if doc.IsNull() {
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The file is not an OPML subscription list.")))
+    }
+    const root = doc.Root()
+    if root.IsNull() || values.Down(root.Name()) != "opml" {
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The file is not an OPML subscription list.")))
+    }
+    var c = root.Children()
+    while !c.IsNull() {
+        if c.Kind() == xmldoc.ElementNode() && c.Name() == "body" {
+            OpmlWalk(c, "", list)
+        }
+        c = c.Next()
+    }
+    return .Ok(list)
+}
+
+fn Esc(s String) String {
+    return values.Replaced(cells.EscapeMarkup(s), "\"", "&quot;")
+}
+
+fn Outline(sb cells.Writer, e OpmlEntry, indent String) void {
+    sb.Append(indent + "<outline type=\"rss\" text=\"" + Esc(e.Title()) + "\" title=\"" + Esc(e.Title()) + "\" xmlUrl=\"" + Esc(e.XmlUrl()) + "\"")
+    if e.HtmlUrl() != "" {
+        sb.Append(" htmlUrl=\"" + Esc(e.HtmlUrl()) + "\"")
+    }
+    sb.Append("/>\n")
+}
+
+fn Serialize(entries cells.List<OpmlEntry>, title String) String {
+    const sb = cells.NewWriter()
+    sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head>\n")
+    sb.Append("    <title>" + Esc(title) + "</title>\n")
+    sb.Append("    <dateCreated>" + platform.DateTimeNowUtc().Format("%a, %d %b %Y %H:%M:%S GMT") + "</dateCreated>\n")
+    sb.Append("  </head>\n  <body>\n")
+    const folders = cells.Texts()
+    for e in entries.Items() {
+        if e.Folder() == "" {
+            Outline(sb, e, "    ")
+        } else {
+            if !folders.Contains(e.Folder()) {
+                folders.Add(e.Folder())
+            }
+        }
+    }
+    for f in folders.Items() {
+        sb.Append("    <outline text=\"" + Esc(f) + "\" title=\"" + Esc(f) + "\">\n")
+        for e in entries.Items() {
+            if e.Folder() == f {
+                Outline(sb, e, "      ")
+            }
+        }
+        sb.Append("    </outline>\n")
+    }
+    sb.Append("  </body>\n</opml>\n")
+    return sb.Text()
+}

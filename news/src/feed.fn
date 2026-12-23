@@ -1,0 +1,868 @@
+package news
+
+import sinty.appcore
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import sinty.xmldoc
+import std.format
+import std.text as strings
+
+struct articleData {
+    feedId String
+    guid String
+    title String
+    link String
+    author String
+    content String
+    thumbnail String
+    published i64
+    fetched i64
+    sourceName String
+    excerpt Option<String>
+    haystack Option<String>
+    muting Option<String>
+    unread bool
+    starred bool
+    muted String
+    changedEvent cells.Signal<String>
+}
+
+struct Article implements cells.Handle<Article> {
+    cell cells.Cell<articleData>
+
+    fn Clone(self) Article { Article { cell = self.cell.Clone() } }
+
+    fn Same(self, other Article) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn FeedId(self) String { cells.Read(self.cell, fn(data articleData) String { strings.Copy(data.feedId) }) }
+
+    fn SetFeedId(self, value String) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.feedId = strings.Copy(value) }) }
+
+    fn Guid(self) String { cells.Read(self.cell, fn(data articleData) String { strings.Copy(data.guid) }) }
+
+    fn SetGuid(self, value String) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.guid = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data articleData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Link(self) String { cells.Read(self.cell, fn(data articleData) String { strings.Copy(data.link) }) }
+
+    fn SetLink(self, value String) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.link = strings.Copy(value) }) }
+
+    fn Author(self) String { cells.Read(self.cell, fn(data articleData) String { strings.Copy(data.author) }) }
+
+    fn SetAuthor(self, value String) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.author = strings.Copy(value) }) }
+
+    fn Content(self) String { cells.Read(self.cell, fn(data articleData) String { strings.Copy(data.content) }) }
+
+    fn SetContent(self, value String) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.content = strings.Copy(value) }) }
+
+    fn Thumbnail(self) String { cells.Read(self.cell, fn(data articleData) String { strings.Copy(data.thumbnail) }) }
+
+    fn SetThumbnail(self, value String) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.thumbnail = strings.Copy(value) }) }
+
+    fn Published(self) i64 { cells.Read(self.cell, fn(data articleData) i64 { data.published }) }
+
+    fn SetPublished(self, value i64) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.published = value }) }
+
+    fn Fetched(self) i64 { cells.Read(self.cell, fn(data articleData) i64 { data.fetched }) }
+
+    fn SetFetched(self, value i64) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.fetched = value }) }
+
+    fn SourceName(self) String { cells.Read(self.cell, fn(data articleData) String { strings.Copy(data.sourceName) }) }
+
+    fn SetSourceName(self, value String) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.sourceName = strings.Copy(value) }) }
+
+    fn ExcerptKept(self) Option<String> { cells.Read(self.cell, fn(data articleData) Option<String> { cells.CopyOption(data.excerpt) }) }
+
+    fn SetExcerptKept(self, value Option<String>) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.excerpt = cells.CopyOption(value) }) }
+
+    fn Haystack(self) Option<String> { cells.Read(self.cell, fn(data articleData) Option<String> { cells.CopyOption(data.haystack) }) }
+
+    fn SetHaystack(self, value Option<String>) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.haystack = cells.CopyOption(value) }) }
+
+    fn Muting(self) Option<String> { cells.Read(self.cell, fn(data articleData) Option<String> { cells.CopyOption(data.muting) }) }
+
+    fn SetMuting(self, value Option<String>) void { self.cell.Edit(fn(&data articleData) void capture(value) { data.muting = cells.CopyOption(value) }) }
+
+    /// Runs a handler with the name of what changed: unread, starred or muted.
+    fn OnChanged(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data articleData) cells.Signal<String> { data.changedEvent.Clone() }).Connect($handler) }
+
+    fn DisconnectHandler(self, id u64) void { cells.Read(self.cell, fn(data articleData) cells.Signal<String> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn changed(self, name String) void { cells.Read(self.cell, fn(data articleData) cells.Signal<String> { data.changedEvent.Clone() }).Emit(strings.Copy(name)) }
+
+    fn Unread(self) bool { cells.Read(self.cell, fn(data articleData) bool { data.unread }) }
+
+    fn SetUnread(self, value bool) void {
+        if self.Unread() == value return
+        self.cell.Edit(fn(&data articleData) void capture(value) { data.unread = value })
+        self.changed("unread")
+    }
+
+    fn Starred(self) bool { cells.Read(self.cell, fn(data articleData) bool { data.starred }) }
+
+    fn SetStarred(self, value bool) void {
+        if self.Starred() == value return
+        self.cell.Edit(fn(&data articleData) void capture(value) { data.starred = value })
+        self.changed("starred")
+    }
+
+    fn Muted(self) String { cells.Read(self.cell, fn(data articleData) String { strings.Copy(data.muted) }) }
+
+    fn SetMuted(self, value String) void {
+        if self.Muted() == value return
+        self.cell.Edit(fn(&data articleData) void capture(value) { data.muted = strings.Copy(value) })
+        self.changed("muted")
+    }
+
+    fn Key(self) String {
+        return self.FeedId() + "\n" + self.Guid()
+    }
+
+    fn Excerpt(self) String {
+        if self.ExcerptKept().IsNone() {
+            self.SetExcerptKept(.Some(Excerpt(self.Content(), 220)))
+        }
+        return cells.OrEmpty(self.ExcerptKept())
+    }
+
+    fn MutingText(self) String {
+        if self.Muting().IsNone() {
+            self.SetMuting(.Some(self.Title() + "\n" + self.Author() + "\n" + PlainText(self.Content())))
+        }
+        return cells.OrEmpty(self.Muting())
+    }
+
+    fn Matches(self, query String) bool {
+        if query == "" return true
+        if self.Haystack().IsNone() {
+            self.SetHaystack(.Some(platform.CaseFold(self.Title() + "\n" + self.Author() + "\n" + PlainText(self.Content()))))
+        }
+        for word in cells.Split(platform.CaseFold(query), " ", 0).Items() {
+            if word != "" && !strings.Contains(cells.OrEmpty(self.Haystack()), word) return false
+        }
+        return true
+    }
+
+    fn ApplyContent(self, html String) void {
+        self.SetContent(strings.Copy(html))
+        self.SetExcerptKept(.None)
+        self.SetHaystack(.None)
+        self.SetMuting(.None)
+    }
+}
+
+fn NoArticle() Article { Article { cell = cells.NullCell<articleData>() } }
+
+fn articleFields() articleData {
+
+    articleData {
+        feedId = ""
+        guid = ""
+        title = ""
+        link = ""
+        author = ""
+        content = ""
+        thumbnail = ""
+        published = 0
+        fetched = 0
+        sourceName = ""
+        excerpt = .None
+        haystack = .None
+        muting = .None
+        unread = true
+        starred = false
+        muted = ""
+        changedEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshArticle() Article {
+
+    Article { cell = cells.NewCell(articleFields()) }
+}
+
+fn NewArticle() Article {
+    const made = freshArticle()
+    made
+}
+
+struct parsedFeedData {
+    kind String
+    title String
+    siteUrl String
+    description String
+    items cells.List<Article>
+}
+
+struct ParsedFeed implements cells.Handle<ParsedFeed> {
+    cell cells.Cell<parsedFeedData>
+
+    fn Clone(self) ParsedFeed { ParsedFeed { cell = self.cell.Clone() } }
+
+    fn Same(self, other ParsedFeed) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Kind(self) String { cells.Read(self.cell, fn(data parsedFeedData) String { strings.Copy(data.kind) }) }
+
+    fn SetKind(self, value String) void { self.cell.Edit(fn(&data parsedFeedData) void capture(value) { data.kind = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data parsedFeedData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data parsedFeedData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn SiteUrl(self) String { cells.Read(self.cell, fn(data parsedFeedData) String { strings.Copy(data.siteUrl) }) }
+
+    fn SetSiteUrl(self, value String) void { self.cell.Edit(fn(&data parsedFeedData) void capture(value) { data.siteUrl = strings.Copy(value) }) }
+
+    fn Description(self) String { cells.Read(self.cell, fn(data parsedFeedData) String { strings.Copy(data.description) }) }
+
+    fn SetDescription(self, value String) void { self.cell.Edit(fn(&data parsedFeedData) void capture(value) { data.description = strings.Copy(value) }) }
+
+    fn Items(self) cells.List<Article> { cells.Read(self.cell, fn(data parsedFeedData) cells.List<Article> { data.items.Clone() }) }
+
+    fn SetItems(self, value cells.List<Article>) void { self.cell.Edit(fn(&data parsedFeedData) void capture(value) { data.items = value.Clone() }) }
+}
+
+fn NoParsedFeed() ParsedFeed { ParsedFeed { cell = cells.NullCell<parsedFeedData>() } }
+
+fn parsedFeedFields() parsedFeedData {
+
+    parsedFeedData {
+        kind = ""
+        title = ""
+        siteUrl = ""
+        description = ""
+        items = cells.Handles<Article>()
+    }
+}
+
+fn freshParsedFeed() ParsedFeed {
+
+    ParsedFeed { cell = cells.NewCell(parsedFeedFields()) }
+}
+
+fn NewParsedFeed() ParsedFeed {
+    const made = freshParsedFeed()
+    made
+}
+
+fn NsAtom() String { "http://www.w3.org/2005/Atom" }
+
+fn NsRss1() String { "http://purl.org/rss/1.0/" }
+
+fn NsRdf() String { "http://www.w3.org/1999/02/22-rdf-syntax-ns#" }
+
+fn NsDc() String { "http://purl.org/dc/elements/1.1/" }
+
+fn NsContent() String { "http://purl.org/rss/1.0/modules/content/" }
+
+fn NsMedia() String { "http://search.yahoo.com/mrss/" }
+
+fn LooksLikeFeed(data String) bool {
+    var head = cells.Substring(data, 0, 2048) if cells.Length(data) > 2048 else strings.Copy(data)
+    head = cells.Strip(head)
+    if strings.StartsWith(head, "{") return strings.Contains(head, "jsonfeed.org")
+    const low = values.Down(head)
+    return strings.Contains(low, "<rss") || strings.Contains(low, "<rdf:rdf") || strings.Contains(low, "<rdf ") || strings.Contains(low, "<feed") && strings.Contains(low, "atom")
+}
+
+fn FeedParserParse(data String, baseUrl String) Result<ParsedFeed, values.Fault> {
+    var text = cells.Strip(data)
+    if strings.StartsWith(text, "﻿") {
+        text = cells.Substring(text, 3, -1)
+    }
+    if strings.StartsWith(text, "{") {
+        const got = ParseJson(text, baseUrl) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+    const doc = xmldoc.Parse(text, (((xmldoc.Recover() | xmldoc.NoNet()) | xmldoc.NoError()) | xmldoc.NoWarning()) | xmldoc.NoCData())
+    if doc.IsNull() {
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+    }
+    const root = doc.Root()
+    if root.IsNull() {
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+    }
+    const name = values.Down(root.Name())
+    var feed = NoParsedFeed()
+    if name == "rss" {
+        const got = ParseRss2(root, baseUrl) else fault { return .Err(fault) }
+        feed = got.Clone()
+    } else {
+        if name == "rdf" {
+            const got = ParseRss1(root, baseUrl) else fault { return .Err(fault) }
+            feed = got.Clone()
+        } else {
+            if name == "feed" {
+                const got = ParseAtom(root, baseUrl) else fault { return .Err(fault) }
+                feed = got.Clone()
+            } else {
+                return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+            }
+        }
+    }
+    return .Ok(feed)
+    panic("not reached")
+}
+
+fn NsOf(n xmldoc.Node) String {
+    return cells.OrEmpty(n.Ns().Href() if !n.Ns().IsNull() && !n.Ns().Href().IsNone() else .Some(""))
+}
+
+fn Is(n xmldoc.Node, local String, ns Option<String>) bool {
+    if n.Kind() != xmldoc.ElementNode() return false
+    if n.Name() != local return false
+    return ns.IsNone() || cells.IsText(ns, NsOf(n))
+}
+
+fn Child(parent xmldoc.Node, local String, ns Option<String>) xmldoc.Node {
+    var c = parent.Children()
+    while !c.IsNull() {
+        if Is(c, local, ns) return c
+        c = c.Next()
+    }
+    return xmldoc.NoNode()
+}
+
+fn TextOf(parent xmldoc.Node, local String, ns Option<String>) String {
+    const c = Child(parent, local, ns)
+    return cells.Strip(c.Content()) if !c.IsNull() else ""
+}
+
+fn InnerXml(n xmldoc.Node) String {
+    const sb = cells.NewWriter()
+    var c = n.Children()
+    while !c.IsNull() {
+        const buf = cells.NewWriter()
+        buf.Append(c.Dump(0, 0 != 0))
+        sb.Append(buf.Text())
+        c = c.Next()
+    }
+    return sb.Text()
+}
+
+fn Resolve(baseUrl String, href String) String {
+    const h = cells.Strip(href)
+    if h == "" return ""
+    if baseUrl == "" return h
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = appcore.ResolveUri(.Some(strings.Copy(baseUrl)), h) else fault {
+            failure = .Some(fault)
+            break
+        }
+        return strings.Copy(got)
+    }
+    match failure {
+        Some(e): {
+            return h
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn TextToHtml(text String) String {
+    const sb = cells.NewWriter()
+    for para in cells.Split(cells.Strip(text), "\n\n", 0).Items() {
+        if cells.Strip(para) == "" continue
+        sb.Append("<p>")
+        sb.Append(values.Replaced(cells.EscapeMarkup(cells.Strip(para)), "\n", "<br>"))
+        sb.Append("</p>")
+    }
+    return sb.Text()
+}
+
+fn CleanTitle(raw String) String {
+    var t = cells.Strip(raw)
+    if strings.Contains(t, "<") || strings.Contains(t, "&") {
+        t = PlainText(t)
+    }
+    return cells.Strip(values.Replaced(t, "\n", " "))
+}
+
+fn MediaImage(item xmldoc.Node, baseUrl String) String {
+    var c = item.Children()
+    while !c.IsNull() {
+        if Is(c, "thumbnail", .Some(NsMedia())) {
+            const u = c.Prop("url")
+            if !u.IsNone() && !cells.IsText(u, "") return Resolve(baseUrl, cells.OrEmpty(u))
+        }
+        c = c.Next()
+    }
+    var c2 = item.Children()
+    while !c2.IsNull() {
+        if Is(c2, "group", .Some(NsMedia())) {
+            const g = MediaImage(c2, baseUrl)
+            if g != "" return g
+        }
+        if Is(c2, "content", .Some(NsMedia())) {
+            const medium = c2.Prop("medium")
+            const typeValue = c2.Prop("type")
+            const u = c2.Prop("url")
+            if !u.IsNone() && (!medium.IsNone() && cells.IsText(medium, "image") || !typeValue.IsNone() && strings.StartsWith(cells.OrEmpty(typeValue), "image/")) return Resolve(baseUrl, cells.OrEmpty(u))
+            const th = Child(c2, "thumbnail", .Some(NsMedia()))
+            if !th.IsNull() && !th.Prop("url").IsNone() return Resolve(baseUrl, cells.OrEmpty(th.Prop("url")))
+        }
+        if Is(c2, "enclosure", .None) {
+            const typeValue = c2.Prop("type")
+            const u = c2.Prop("url")
+            if !u.IsNone() && !typeValue.IsNone() && strings.StartsWith(cells.OrEmpty(typeValue), "image/") return Resolve(baseUrl, cells.OrEmpty(u))
+        }
+        c2 = c2.Next()
+    }
+    return ""
+}
+
+fn Finish(a Article, baseUrl String) void {
+    if a.Guid() == "" {
+        a.SetGuid(a.Link() if a.Link() != "" else platform.ComputeForText(platform.ChecksumType.Sha1, a.Title() + "\n" + format.I64(a.Published()) + "\n" + a.Content()))
+    }
+    if a.Title() == "" {
+        const ex = Excerpt(a.Content(), 80)
+        a.SetTitle(strings.Copy(ex) if ex != "" else i18n.Tr("Untitled"))
+    }
+    if a.Thumbnail() == "" {
+        a.SetThumbnail(FirstImage(a.Content(), a.Link() if a.Link() != "" else strings.Copy(baseUrl)))
+    }
+}
+
+fn ParseRss2(root xmldoc.Node, baseUrl String) Result<ParsedFeed, values.Fault> {
+    const channel = Child(root, "channel", .None)
+    if channel.IsNull() {
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The feed has no channel.")))
+    }
+    const feed = NewParsedFeed()
+    feed.SetKind("rss")
+    feed.SetTitle(CleanTitle(TextOf(channel, "title", .Some(""))))
+    feed.SetSiteUrl(Resolve(baseUrl, TextOf(channel, "link", .Some(""))))
+    feed.SetDescription(CleanTitle(TextOf(channel, "description", .Some(""))))
+    const itemBase Option<String> = .Some(feed.SiteUrl()) if feed.SiteUrl() != "" else .Some(strings.Copy(baseUrl))
+    var it = channel.Children()
+    while !it.IsNull() {
+        if !Is(it, "item", .Some("")) {
+            it = it.Next()
+            continue
+        }
+        feed.Items().Add(RssItem(it, cells.OrEmpty(itemBase), ""))
+        it = it.Next()
+    }
+    var it2 = root.Children()
+    while !it2.IsNull() {
+        if Is(it2, "item", .Some("")) {
+            feed.Items().Add(RssItem(it2, cells.OrEmpty(itemBase), ""))
+        }
+        it2 = it2.Next()
+    }
+    return .Ok(feed)
+}
+
+fn RssItem(it xmldoc.Node, baseUrl String, ns String) Article {
+    const a = NewArticle()
+    a.SetTitle(CleanTitle(TextOf(it, "title", .Some(strings.Copy(ns)))))
+    a.SetLink(Resolve(baseUrl, TextOf(it, "link", .Some(strings.Copy(ns)))))
+    const guid = Child(it, "guid", .Some(strings.Copy(ns)))
+    if !guid.IsNull() {
+        a.SetGuid(cells.Strip(guid.Content()))
+        const perma = guid.Prop("isPermaLink")
+        if a.Link() == "" && (perma.IsNone() || cells.IsText(perma, "true")) && (strings.StartsWith(a.Guid(), "http://") || strings.StartsWith(a.Guid(), "https://")) {
+            a.SetLink(a.Guid())
+        }
+    }
+    if a.Guid() == "" {
+        const about = it.NsProp("about", NsRdf())
+        if !about.IsNone() {
+            a.SetGuid(cells.OrEmpty(about))
+        }
+    }
+    var date = TextOf(it, "pubDate", .Some(strings.Copy(ns)))
+    if date == "" {
+        date = TextOf(it, "date", .Some(NsDc()))
+    }
+    a.SetPublished(DatesParse(date))
+    a.SetAuthor(TextOf(it, "creator", .Some(NsDc())))
+    if a.Author() == "" {
+        a.SetAuthor(TextOf(it, "author", .Some(strings.Copy(ns))))
+    }
+    const encoded = TextOf(it, "encoded", .Some(NsContent()))
+    const desc = TextOf(it, "description", .Some(strings.Copy(ns)))
+    a.ApplyContent(strings.Copy(encoded) if encoded != "" else strings.Copy(desc))
+    a.SetThumbnail(MediaImage(it, baseUrl))
+    Finish(a, baseUrl)
+    return a
+}
+
+fn ParseRss1(root xmldoc.Node, baseUrl String) Result<ParsedFeed, values.Fault> {
+    const feed = NewParsedFeed()
+    feed.SetKind("rdf")
+    var channel = Child(root, "channel", .Some(NsRss1()))
+    if channel.IsNull() {
+        channel = Child(root, "channel", .None)
+    }
+    if channel.IsNull() {
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The feed has no channel.")))
+    }
+    const ns = NsOf(channel)
+    feed.SetTitle(CleanTitle(TextOf(channel, "title", .Some(strings.Copy(ns)))))
+    feed.SetSiteUrl(Resolve(baseUrl, TextOf(channel, "link", .Some(strings.Copy(ns)))))
+    feed.SetDescription(CleanTitle(TextOf(channel, "description", .Some(strings.Copy(ns)))))
+    const itemBase Option<String> = .Some(feed.SiteUrl()) if feed.SiteUrl() != "" else .Some(strings.Copy(baseUrl))
+    var it = root.Children()
+    while !it.IsNull() {
+        if Is(it, "item", .Some(strings.Copy(ns))) {
+            feed.Items().Add(RssItem(it, cells.OrEmpty(itemBase), ns))
+        }
+        it = it.Next()
+    }
+    return .Ok(feed)
+}
+
+fn AtomLink(n xmldoc.Node, ns String, baseUrl String) String {
+    var fallback = ""
+    var c = n.Children()
+    while !c.IsNull() {
+        if !Is(c, "link", .Some(strings.Copy(ns))) {
+            c = c.Next()
+            continue
+        }
+        const href = c.Prop("href")
+        if href.IsNone() {
+            c = c.Next()
+            continue
+        }
+        const rel = c.Prop("rel")
+        if rel.IsNone() || cells.IsText(rel, "alternate") {
+            const typeValue = c.Prop("type")
+            if typeValue.IsNone() || strings.Contains(cells.OrEmpty(typeValue), "html") return Resolve(baseUrl, cells.OrEmpty(href))
+            if fallback == "" {
+                fallback = Resolve(baseUrl, cells.OrEmpty(href))
+            }
+        }
+        c = c.Next()
+    }
+    return fallback
+}
+
+fn AtomText(n xmldoc.Node, asHtml bool) String {
+    if n.IsNull() return ""
+    const typeValue = cells.Or(n.Prop("type"), "text")
+    if typeValue == "xhtml" {
+        var div = xmldoc.NoNode()
+        var c = n.Children()
+        while !c.IsNull() {
+            if c.Kind() == xmldoc.ElementNode() {
+                div = c
+                break
+            }
+            c = c.Next()
+        }
+        return InnerXml(div) if !div.IsNull() else InnerXml(n)
+    }
+    const raw = n.Content()
+    if typeValue == "html" || typeValue == "text/html" return cells.Strip(raw)
+    return TextToHtml(raw) if asHtml else cells.EscapeMarkup(cells.Strip(raw))
+}
+
+fn NodeBase(n xmldoc.Node, baseUrl String) String {
+    var b = strings.Copy(baseUrl)
+    const chain = cells.Texts()
+    var p = n
+    while !p.IsNull() && p.Kind() == xmldoc.ElementNode() {
+        const xb = p.NsProp("base", "http://www.w3.org/XML/1998/namespace")
+        if !xb.IsNone() {
+            chain.Insert(0, cells.OrEmpty(xb))
+        }
+        p = p.Parent()
+    }
+    for x in chain.Items() {
+        b = Resolve(b, x)
+    }
+    return b
+}
+
+fn ParseAtom(root xmldoc.Node, baseUrl String) Result<ParsedFeed, values.Fault> {
+    const feed = NewParsedFeed()
+    feed.SetKind("atom")
+    const ns = NsOf(root)
+    const fbase = NodeBase(root, baseUrl)
+    feed.SetTitle(CleanTitle(PlainText(AtomText(Child(root, "title", .Some(strings.Copy(ns))), false))))
+    feed.SetSiteUrl(AtomLink(root, ns, fbase))
+    feed.SetDescription(CleanTitle(PlainText(AtomText(Child(root, "subtitle", .Some(strings.Copy(ns))), false))))
+    var feedAuthor = ""
+    const fa = Child(root, "author", .Some(strings.Copy(ns)))
+    if !fa.IsNull() {
+        feedAuthor = TextOf(fa, "name", .Some(strings.Copy(ns)))
+    }
+    var e = root.Children()
+    while !e.IsNull() {
+        if !Is(e, "entry", .Some(strings.Copy(ns))) {
+            e = e.Next()
+            continue
+        }
+        const ebase = NodeBase(e, baseUrl)
+        const a = NewArticle()
+        a.SetGuid(TextOf(e, "id", .Some(strings.Copy(ns))))
+        a.SetTitle(CleanTitle(PlainText(AtomText(Child(e, "title", .Some(strings.Copy(ns))), false))))
+        a.SetLink(AtomLink(e, ns, ebase))
+        var date = TextOf(e, "published", .Some(strings.Copy(ns)))
+        if date == "" {
+            date = TextOf(e, "updated", .Some(strings.Copy(ns)))
+        }
+        if date == "" {
+            date = TextOf(e, "issued", .Some(strings.Copy(ns)))
+        }
+        a.SetPublished(DatesParse(date))
+        const au = Child(e, "author", .Some(strings.Copy(ns)))
+        a.SetAuthor(TextOf(au, "name", .Some(strings.Copy(ns))) if !au.IsNull() else strings.Copy(feedAuthor))
+        var body = AtomText(Child(e, "content", .Some(strings.Copy(ns))), true)
+        if cells.Strip(body) == "" {
+            body = AtomText(Child(e, "summary", .Some(strings.Copy(ns))), true)
+        }
+        a.ApplyContent(body)
+        a.SetThumbnail(MediaImage(e, ebase))
+        Finish(a, ebase)
+        feed.Items().Add(a.Clone())
+        e = e.Next()
+    }
+    return .Ok(feed)
+}
+
+fn Jstr(o jsondoc.Object, name String) String {
+    if !o.HasMember(name) return ""
+    const n = o.GetMember(name)
+    if n.GetNodeType() != jsondoc.NodeType.Value || n.GetValueKind() != jsondoc.ValueKind.Text return ""
+    return cells.Or(n.GetString(), "")
+}
+
+fn ParseJson(text String, baseUrl String) Result<ParsedFeed, values.Fault> {
+    const parser = jsondoc.NewParser()
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = parser.LoadFromData(text) else fault {
+            failure = .Some(fault)
+            break
+        }
+        break
+    }
+    match failure {
+        Some(e): {
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The feed is not valid JSON.")))
+        }
+        None: {}
+    }
+    const root = parser.GetRoot()
+    if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object {
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+    }
+    const o = root.GetObject()
+    if !strings.Contains(Jstr(o, "version"), "jsonfeed.org") {
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+    }
+    const feed = NewParsedFeed()
+    feed.SetKind("json")
+    feed.SetTitle(CleanTitle(Jstr(o, "title")))
+    feed.SetSiteUrl(Resolve(baseUrl, Jstr(o, "home_page_url")))
+    feed.SetDescription(Jstr(o, "description"))
+    const feedAuthor = JsonAuthor(o)
+    const ibase Option<String> = .Some(feed.SiteUrl()) if feed.SiteUrl() != "" else .Some(strings.Copy(baseUrl))
+    if o.HasMember("items") && o.GetMember("items").GetNodeType() == jsondoc.NodeType.Array {
+        for node in o.GetArrayMember("items").GetElements().Items() {
+            if node.GetNodeType() != jsondoc.NodeType.Object continue
+            const io = node.GetObject()
+            const a = NewArticle()
+            if io.HasMember("id") {
+                const idn = io.GetMember("id")
+                if idn.GetNodeType() == jsondoc.NodeType.Value {
+                    if idn.GetValueKind() == jsondoc.ValueKind.Text {
+                        a.SetGuid(cells.OrEmpty(idn.GetString()))
+                    } else {
+                        if idn.GetValueKind() == jsondoc.ValueKind.Int {
+                            a.SetGuid(format.I64(idn.GetInt()))
+                        }
+                    }
+                }
+            }
+            a.SetLink(Resolve(cells.OrEmpty(ibase), Jstr(io, "url")))
+            if a.Link() == "" {
+                a.SetLink(Resolve(cells.OrEmpty(ibase), Jstr(io, "external_url")))
+            }
+            a.SetTitle(CleanTitle(Jstr(io, "title")))
+            var html = Jstr(io, "content_html")
+            if html == "" {
+                const t = Jstr(io, "content_text")
+                html = TextToHtml(t) if t != "" else TextToHtml(Jstr(io, "summary"))
+            }
+            a.ApplyContent(html)
+            var date = Jstr(io, "date_published")
+            if date == "" {
+                date = Jstr(io, "date_modified")
+            }
+            a.SetPublished(DatesParse(date))
+            a.SetAuthor(JsonAuthor(io))
+            if a.Author() == "" {
+                a.SetAuthor(strings.Copy(feedAuthor))
+            }
+            a.SetThumbnail(Resolve(cells.OrEmpty(ibase), Jstr(io, "image")))
+            if a.Thumbnail() == "" {
+                a.SetThumbnail(Resolve(cells.OrEmpty(ibase), Jstr(io, "banner_image")))
+            }
+            Finish(a, cells.OrEmpty(ibase))
+            feed.Items().Add(a.Clone())
+        }
+    }
+    return .Ok(feed)
+}
+
+fn JsonAuthor(o jsondoc.Object) String {
+    if o.HasMember("authors") && o.GetMember("authors").GetNodeType() == jsondoc.NodeType.Array {
+        var names = cells.Texts()
+        for n in o.GetArrayMember("authors").GetElements().Items() {
+            if n.GetNodeType() == jsondoc.NodeType.Object {
+                const nm = Jstr(n.GetObject(), "name")
+                if nm != "" {
+                    names.Add(strings.Copy(nm))
+                }
+            }
+        }
+        if names.Size() > 0 return cells.Join(", ", names)
+    }
+    if o.HasMember("author") && o.GetMember("author").GetNodeType() == jsondoc.NodeType.Object return Jstr(o.GetObjectMember("author"), "name")
+    return ""
+}
+
+@threadlocal
+var monthsKept cells.List<String> = cells.TextsOf(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])
+
+fn Months() cells.List<String> { monthsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn DatesParse(raw String) i64 {
+    const s = cells.Strip(raw)
+    if s == "" return 0
+    if cells.Length(s) >= 4 && cells.IsDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(s, 0)))) && cells.IsDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(s, 1)))) && cells.IsDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(s, 2)))) && cells.IsDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(s, 3)))) && (cells.Length(s) == 4 || cells.ByteAt(s, 4) == 45) return ParseIso(s)
+    return ParseRfc822(s)
+}
+
+fn ParseIso(s String) i64 {
+    var t = values.Replaced(s, " ", "T")
+    if cells.Length(t) == 10 {
+        t += "T00:00:00Z"
+    } else {
+        if cells.Length(t) == 7 {
+            t += "-01T00:00:00Z"
+        } else {
+            if cells.Length(t) == 4 {
+                t += "-01-01T00:00:00Z"
+            }
+        }
+    }
+    const dt = platform.DateTimeFromIso8601(t, platform.TimeZoneUtc())
+    return dt.ToUnix() if !dt.IsNull() else 0
+}
+
+fn ZoneOffset(z String) i32 {
+    const subject = values.Up(z)
+    if subject == "GMT" || subject == "UT" || subject == "UTC" || subject == "Z" return 0
+    if subject == "EST" return -5 * 60
+    if subject == "EDT" return -4 * 60
+    if subject == "CST" return -6 * 60
+    if subject == "CDT" return -5 * 60
+    if subject == "MST" return -7 * 60
+    if subject == "MDT" return -6 * 60
+    if subject == "PST" return -8 * 60
+    if subject == "PDT" return -7 * 60
+    if subject == "CET" return 60
+    if subject == "CEST" return 120
+    if subject == "BST" return 60
+    if subject == "IST" return 330
+    if subject == "JST" return 540
+    if subject == "AEST" return 600
+    if (strings.StartsWith(z, "+") || strings.StartsWith(z, "-")) && cells.Length(z) >= 5 {
+        const d = values.Replaced(cells.Substring(z, 1, -1), ":", "")
+        if cells.Length(d) < 4 return 0
+        const h = numeric.ParseInt(cells.Substring(d, 0, 2))
+        const m = numeric.ParseInt(cells.Substring(d, 2, 2))
+        const total = h * 60 + m
+        return -total if strings.StartsWith(z, "-") else total
+    }
+    return 0
+}
+
+fn ParseRfc822(s String) i64 {
+    var t = strings.Copy(s)
+    const comma = cells.IndexOf(t, ",", 0)
+    if comma >= 0 && comma < 12 {
+        t = cells.Substring(t, comma + 1, -1)
+    }
+    var parts = cells.Texts()
+    for p in cells.Split(cells.Strip(t), " ", 0).Items() {
+        if p != "" {
+            parts.Add(strings.Copy(p))
+        }
+    }
+    if parts.Size() < 3 return 0
+    var day = -1
+    var month = -1
+    var year = -1
+    var idx = 0
+    if cells.IsDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(parts.At(0), 0)))) {
+        day = numeric.ParseInt(parts.At(0))
+        month = MonthIndex(parts.At(1))
+        idx = 2
+    } else {
+        month = MonthIndex(parts.At(0))
+        day = numeric.ParseInt(parts.At(1))
+        idx = 2
+    }
+    if month < 0 || day < 1 || day > 31 || idx >= parts.Size() return 0
+    year = numeric.ParseInt(parts.At(idx))
+    if cells.Length(parts.At(idx)) <= 2 {
+        const century = 2000 if year < 50 else 1900
+        year += century
+    }
+    idx += 1
+    var h = 0
+    var mi = 0
+    var sec = 0.0
+    var zone = "GMT"
+    if idx < parts.Size() && strings.Contains(parts.At(idx), ":") {
+        const hms = cells.Split(parts.At(idx), ":", 0)
+        h = numeric.ParseInt(hms.At(0))
+        if hms.Size() > 1 {
+            mi = numeric.ParseInt(hms.At(1))
+        }
+        if hms.Size() > 2 {
+            sec = values.ParseReal(hms.At(2))
+        }
+        idx += 1
+    }
+    if idx < parts.Size() {
+        zone = parts.At(idx)
+    }
+    const off = ZoneOffset(zone)
+    const dt = platform.DateTimeUtc(year, month + 1, day, h, mi, sec)
+    if dt.IsNull() return 0
+    return dt.ToUnix() - i64.From(off * 60)
+}
+
+fn MonthIndex(m String) i32 {
+    if cells.Length(m) < 3 return -1
+    const k = values.Down(cells.Substring(m, 0, 3))
+    for i in range(0, Months().Size(), 1) {
+        if Months().At(i) == k return i
+    }
+    return -1
+}

@@ -1,0 +1,9 @@
+package main
+
+import news
+import sinty.i18n
+
+fn main(args [String]) i32 {
+    i18n.SetLocale("singularity-news", i18n.ProgramLocaleDirectory())
+    news.Run(args)
+}

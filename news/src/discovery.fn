@@ -1,0 +1,175 @@
+package news
+
+import sinty.appcore
+import sinty.cells
+import sinty.values
+import sinty.xmldoc
+import std.text as strings
+
+struct feedLinkData {
+    url String
+    title String
+    typeValue String
+}
+
+struct FeedLink implements cells.Handle<FeedLink> {
+    cell cells.Cell<feedLinkData>
+
+    fn Clone(self) FeedLink { FeedLink { cell = self.cell.Clone() } }
+
+    fn Same(self, other FeedLink) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Url(self) String { cells.Read(self.cell, fn(data feedLinkData) String { strings.Copy(data.url) }) }
+
+    fn SetUrl(self, value String) void { self.cell.Edit(fn(&data feedLinkData) void capture(value) { data.url = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data feedLinkData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data feedLinkData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Type(self) String { cells.Read(self.cell, fn(data feedLinkData) String { strings.Copy(data.typeValue) }) }
+
+    fn SetType(self, value String) void { self.cell.Edit(fn(&data feedLinkData) void capture(value) { data.typeValue = strings.Copy(value) }) }
+}
+
+fn NoFeedLink() FeedLink { FeedLink { cell = cells.NullCell<feedLinkData>() } }
+
+fn feedLinkFields() feedLinkData {
+
+    feedLinkData {
+        url = ""
+        title = ""
+        typeValue = ""
+    }
+}
+
+fn freshFeedLink() FeedLink {
+
+    FeedLink { cell = cells.NewCell(feedLinkFields()) }
+}
+
+fn NewFeedLink(url String, title String, typeValue String) FeedLink {
+    const made = freshFeedLink()
+    made.SetUrl(strings.Copy(url))
+    made.SetTitle(strings.Copy(title))
+    made.SetType(strings.Copy(typeValue))
+    made
+}
+
+@threadlocal
+var typesKept cells.List<String> = cells.TextsOf(["application/rss+xml", "application/atom+xml", "application/rdf+xml", "application/feed+json", "application/json", "text/xml", "application/xml"])
+
+fn Types() cells.List<String> { typesKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var guessesKept cells.List<String> = cells.TextsOf(["feed", "rss", "feed.xml", "rss.xml", "atom.xml", "index.xml", "feed.json"])
+
+fn guessPaths() cells.List<String> { guessesKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn Collect(n xmldoc.Node, &baseUrl String, outList cells.List<FeedLink>, seen cells.Set<String>, pageUrl String) void {
+    var c = n.Children()
+    while !c.IsNull() {
+        if c.Kind() != xmldoc.ElementNode() {
+            c = c.Next()
+            continue
+        }
+        const name = values.Down(c.Name())
+        if name == "base" {
+            const h = c.Prop("href")
+            if !h.IsNone() && cells.Strip(cells.OrEmpty(h)) != "" {
+                baseUrl = Resolve(pageUrl, cells.OrEmpty(h))
+            }
+        } else {
+            if name == "link" {
+                const rel = values.Down(cells.Or(c.Prop("rel"), ""))
+                const typeValue = cells.Strip(values.Down(cells.Or(c.Prop("type"), "")))
+                const href = cells.Strip(cells.Or(c.Prop("href"), ""))
+                var alternate = false
+                for r in cells.Split(rel, " ", 0).Items() {
+                    if r == "alternate" || r == "feed" {
+                        alternate = true
+                    }
+                }
+                var typed = false
+                for t in Types().Items() {
+                    if typeValue == t {
+                        typed = true
+                    }
+                }
+                if alternate && href != "" && (typed || strings.Contains(rel, "feed") && typeValue == "") {
+                    const url = Resolve(baseUrl, href)
+                    if !seen.Has(url) && (strings.StartsWith(url, "http://") || strings.StartsWith(url, "https://")) {
+                        discard seen.Add(strings.Copy(url))
+                        outList.Add(NewFeedLink(url, cells.Strip(cells.Or(c.Prop("title"), "")), typeValue))
+                    }
+                }
+            }
+        }
+        Collect(c, &baseUrl, outList, seen, pageUrl)
+        c = c.Next()
+    }
+}
+
+fn FindFeeds(html String, pageUrl String) cells.List<FeedLink> {
+    const list = cells.Handles<FeedLink>()
+    if cells.Strip(html) == "" return list
+    const doc = xmldoc.ParseHtml(html, ((1 | 32) | 64) | 2048)
+    if doc.IsNull() return list
+    const root = doc.Root()
+    var baseUrl Option<String> = .Some(strings.Copy(pageUrl))
+    if !root.IsNull() {
+        var result String = cells.OrEmpty(baseUrl)
+        Collect(root, &result, list, cells.TextSet(), pageUrl)
+        baseUrl = .Some(strings.Copy(result))
+    }
+    return list
+}
+
+fn Guesses(pageUrl String) cells.List<String> {
+    var outV = cells.Texts()
+    for g in guessPaths().Items() {
+        outV.Add(Resolve(pageUrl, "/" + g))
+    }
+    return outV.Copy()
+}
+
+fn NormalizeAddress(input String) String {
+    var s = cells.Strip(input)
+    if s == "" return ""
+    if strings.StartsWith(s, "feed://") {
+        s = "https://" + cells.Substring(s, 7, -1)
+    } else {
+        if strings.StartsWith(s, "feed:") {
+            s = cells.Substring(s, 5, -1)
+        }
+    }
+    if !strings.Contains(s, "://") {
+        s = "https://" + s
+    }
+    const l = values.Down(s)
+    if !strings.StartsWith(l, "http://") && !strings.StartsWith(l, "https://") return ""
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = appcore.ParseUri(s) else fault {
+            failure = .Some(fault)
+            break
+        }
+        var u = got.Clone()
+        if u.GetHost().IsNone() || cells.IsText(u.GetHost(), "") return ""
+        if u.GetPath() == "" {
+            u = appcore.BuildUri(u.GetScheme(), u.GetUserinfo(), u.GetHost(), u.GetPort(), "/", u.GetQuery(), u.GetFragment())
+        }
+        return u.ToString()
+    }
+    match failure {
+        Some(e): {
+            return ""
+        }
+        None: {}
+    }
+    panic("not reached")
+}

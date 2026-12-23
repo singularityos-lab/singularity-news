@@ -1,0 +1,525 @@
+package news
+
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct articleViewData {
+    sourceLabel sit.Label
+    titleLabel sit.Label
+    metaLabel sit.Label
+    noticeBox sit.Box
+    noticeLabel sit.Label
+    noticeButton sit.Button
+    noticeSpinner sit.Spinner
+    text sit.TextView
+    buffer sit.TextBuffer
+    loading streams.Cancellable
+    links cells.List<articleLink>
+    pictures cells.List<articlePicture>
+    hoveringLink bool
+    baseUrl String
+    lastWidth i32
+    refitId u32
+    openLinkEvent cells.Signal<String>
+    noticeActionEvent cells.Signal<bool>
+}
+
+struct articleLink {
+    tag sit.TextTag
+    href String
+}
+
+struct articlePicture {
+    picture sit.Picture
+    texture sit.Texture
+}
+
+/// Shows an article: where it comes from, its title, a notice and its text with pictures.
+struct ArticleView implements cells.Handle<ArticleView> {
+    native Option<sit.Box>
+    cell cells.Cell<articleViewData>
+
+    fn Clone(self) ArticleView { ArticleView { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other ArticleView) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn text(self) sit.TextView { cells.Read(self.cell, fn(data articleViewData) sit.TextView { data.text }) }
+
+    fn buffer(self) sit.TextBuffer { cells.Read(self.cell, fn(data articleViewData) sit.TextBuffer { data.buffer }) }
+
+    fn loading(self) streams.Cancellable { cells.Read(self.cell, fn(data articleViewData) streams.Cancellable { data.loading.Clone() }) }
+
+    fn links(self) cells.List<articleLink> { cells.Read(self.cell, fn(data articleViewData) cells.List<articleLink> { data.links.Clone() }) }
+
+    fn pictures(self) cells.List<articlePicture> { cells.Read(self.cell, fn(data articleViewData) cells.List<articlePicture> { data.pictures.Clone() }) }
+
+    fn openLink(self) cells.Signal<String> { cells.Read(self.cell, fn(data articleViewData) cells.Signal<String> { data.openLinkEvent.Clone() }) }
+
+    fn noticeAction(self) cells.Signal<bool> { cells.Read(self.cell, fn(data articleViewData) cells.Signal<bool> { data.noticeActionEvent.Clone() }) }
+
+    /// Runs a handler with the address of a link that was chosen.
+    fn OnOpenLink(self, $handler fn(String) void) u64 { self.openLink().Connect($handler) }
+
+    /// Runs a handler when the button of the notice is pressed.
+    fn OnNoticeAction(self, $handler fn() void) u64 {
+        self.noticeAction().Connect(fn(pressed bool) void capture($handler) {
+            discard pressed
+            handler()
+        })
+    }
+
+    fn FocusBody(self) void { discard self.text().GrabFocus() }
+
+    fn linkAt(self, x f64, y f64) Option<String> {
+        const text = self.text()
+        const place = text.WindowToBufferCoords(.Widget, values.IntOfF64(x), values.IntOfF64(y))
+        const at = sit.TextViewIterAtLocation(text, place.BufferX, place.BufferY) else { return .None }
+        const links = self.links()
+        var tags = sit.TextIterTags(at)
+        while true {
+            const tag = tags.PopFront() else { break }
+            for link in links.Items() {
+                if link.tag.Identity() == tag.Identity() return .Some(strings.Copy(link.href))
+            }
+        }
+        .None
+    }
+
+    fn createTags(self) void {
+        const table = self.buffer().GetTagTable()
+        var level = 1
+        for scale in [1.6, 1.4, 1.25, 1.1, 1.0, 0.95] {
+            const t = addTag(table, "h" + format.I32(level))
+            t.SetScale(scale)
+            t.SetWeight(800)
+            t.SetNumberProperty("pixels-above-lines", 14.0)
+            t.SetNumberProperty("pixels-below-lines", 4.0)
+            level += 1
+        }
+        addTag(table, "p").SetNumberProperty("pixels-below-lines", 12.0)
+        addTag(table, "bold").SetWeight(700)
+        addTag(table, "italic").SetNumberProperty("style", italicStyle())
+        addTag(table, "underline").SetNumberProperty("underline", 1.0)
+        addTag(table, "strike").SetBoolProperty("strikethrough", true)
+        const code = addTag(table, "code")
+        code.SetFamily("monospace")
+        code.SetScale(0.92)
+        const pre = addTag(table, "pre")
+        pre.SetFamily("monospace")
+        pre.SetScale(0.9)
+        pre.SetNumberProperty("wrap-mode", 1.0)
+        pre.SetNumberProperty("left-margin", 12.0)
+        pre.SetNumberProperty("right-margin", 12.0)
+        pre.SetNumberProperty("pixels-above-lines", 2.0)
+        pre.SetNumberProperty("pixels-below-lines", 2.0)
+        const sup = addTag(table, "sup")
+        sup.SetNumberProperty("rise", 5120.0)
+        sup.SetScale(0.75)
+        const sub = addTag(table, "sub")
+        sub.SetNumberProperty("rise", -3072.0)
+        sub.SetScale(0.75)
+        addTag(table, "small").SetScale(0.85)
+        const caption = addTag(table, "caption")
+        caption.SetScale(0.85)
+        caption.SetNumberProperty("style", italicStyle())
+        caption.SetNumberProperty("pixels-below-lines", 12.0)
+        const center = addTag(table, "center")
+        center.SetNumberProperty("justification", 2.0)
+        center.SetNumberProperty("pixels-below-lines", 12.0)
+        self.recolor()
+    }
+
+    fn recolor(self) void {
+        const fg = self.text().GetColor()
+        const dim = colorText(fg, "0.65")
+        const tint = colorText(fg, "0.07")
+        const table = self.buffer().GetTagTable()
+        match table.Lookup("pre") {
+            Some(pre): pre.SetParagraphBackground(tint)
+            None: {}
+        }
+        match table.Lookup("code") {
+            Some(code): code.SetBackground(tint)
+            None: {}
+        }
+        for name in ["caption", "quote1", "quote2", "quote3", "quote4", "quote5", "quote6"] {
+            match table.Lookup(name) {
+                Some(found): found.SetForeground(dim)
+                None: {}
+            }
+        }
+        const accent = sinty.CurrentAccentHex()
+        for link in self.links().Items() { link.tag.SetForeground(accent) }
+    }
+
+    fn indentTag(self, quote i32, indent i32, hasMarker bool) sit.TextTag {
+        const name = "ind-" + format.I32(quote) + "-" + format.I32(indent) + "-" + ("m" if hasMarker else "n")
+        const table = self.buffer().GetTagTable()
+        match table.Lookup(name) {
+            Some(known): { return known }
+            None: {}
+        }
+        const t = addTag(table, name)
+        t.SetNumberProperty("left-margin", f64.From(quote * 20 + indent * 22))
+        if hasMarker { t.SetNumberProperty("indent", -16.0) }
+        if indent > 0 { t.SetNumberProperty("pixels-below-lines", 4.0) }
+        t
+    }
+
+    fn quoteTag(self, depth i32) sit.TextTag {
+        const name = "quote" + format.I32(numeric.MinInt(depth, 6))
+        const table = self.buffer().GetTagTable()
+        match table.Lookup(name) {
+            Some(known): { return known }
+            None: {}
+        }
+        const t = addTag(table, name)
+        t.SetNumberProperty("style", italicStyle())
+        self.recolor()
+        t
+    }
+
+    fn linkTag(self, href String) sit.TextTag {
+        const t = addTag(self.buffer().GetTagTable(), "")
+        t.SetNumberProperty("underline", 1.0)
+        self.links().Add(articleLink { tag = t href = strings.Copy(href) })
+        t.SetForeground(sinty.CurrentAccentHex())
+        t
+    }
+
+    /// Shows a line under the title, with a button when it has a name and a spinner while something runs.
+    fn SetNotice(self, text String, command String, working bool) void {
+        self.cell.With(fn(data articleViewData) void capture(text, command, working) {
+            data.noticeLabel.SetLabel(text)
+            data.noticeButton.SetLabel(command)
+            data.noticeButton.SetVisible(!strings.IsEmpty(command))
+            data.noticeSpinner.SetVisible(working)
+            data.noticeSpinner.SetSpinning(working)
+            data.noticeBox.SetVisible(!strings.IsEmpty(text) || !strings.IsEmpty(command))
+        })
+    }
+
+    fn restartLoading(self) void {
+        const before = self.loading()
+        if !before.IsNull() { before.Cancel() }
+        self.cell.Edit(fn(&data articleViewData) void { data.loading = streams.NewCancellable() })
+    }
+
+    fn ReplaceBody(self, html String) void {
+        self.restartLoading()
+        self.render(html)
+    }
+
+    fn ShowArticle(self, a Article, source String, feedUrl String, html String) void {
+        self.restartLoading()
+        const meta = cells.Texts()
+        if a.Author() != "" { meta.Add(a.Author()) }
+        if a.Published() > 0 { meta.Add(formatFullDate(a.Published())) }
+        const title = a.Title()
+        const address = a.Link() if a.Link() != "" else strings.Copy(feedUrl)
+        self.cell.Edit(fn(&data articleViewData) void capture(source, title, meta, address) {
+            data.sourceLabel.SetLabel(source)
+            data.titleLabel.SetLabel(title)
+            data.metaLabel.SetLabel(cells.Join(" · ", meta))
+            data.metaLabel.SetVisible(meta.Size() > 0)
+            data.baseUrl = strings.Copy(address)
+        })
+        self.render(html)
+    }
+
+    fn append(self, value String) void {
+        const buffer = self.buffer()
+        sit.TextBufferInsertAt(buffer, sit.TextBufferEndIter(buffer), value)
+    }
+
+    fn length(self) i32 { sit.TextIterOffset(sit.TextBufferEndIter(self.buffer())) }
+
+    fn mark(self, name String, from i32) void {
+        const buffer = self.buffer()
+        sit.TextBufferApplyTagByName(buffer, name, sit.TextBufferIterAtOffset(buffer, from), sit.TextBufferEndIter(buffer))
+    }
+
+    fn markWith(self, tag sit.TextTag, from i32) void {
+        const buffer = self.buffer()
+        sit.TextBufferApplyTag(buffer, tag, sit.TextBufferIterAtOffset(buffer, from), sit.TextBufferEndIter(buffer))
+    }
+
+    fn render(self, html String) void {
+        const buffer = self.buffer()
+        const table = buffer.GetTagTable()
+        for link in self.links().Items() { table.Remove(link.tag) }
+        self.links().Clear()
+        self.pictures().Clear()
+        buffer.SetText("", 0)
+        const address = cells.Read(self.cell, fn(data articleViewData) String { strings.Copy(data.baseUrl) })
+        const blocks = Render(html, address)
+        if blocks.Size() == 0 {
+            self.append(i18n.Tr("No text in this article. Open it in the browser."))
+            self.mark("caption", 0)
+            return
+        }
+        var first = true
+        for b in blocks.Items() {
+            if !first { self.append("\n") }
+            first = false
+            const start = self.length()
+            self.insertBlock(b)
+            const tag = blockTag(b)
+            if tag != "" { self.mark(tag, start) }
+            if b.Quote() > 0 { self.markWith(self.quoteTag(b.Quote()), start) }
+            if b.Quote() > 0 || b.Indent() > 0 { self.markWith(self.indentTag(b.Quote(), b.Indent(), b.Marker() != ""), start) }
+        }
+        sit.TextBufferPlaceCursor(buffer, sit.TextBufferStartIter(buffer))
+    }
+
+    fn insertBlock(self, b Block) void {
+        if b.Kind() == BlockKind.Image {
+            self.insertImage(b)
+            return
+        }
+        if b.Kind() == BlockKind.Rule {
+            const buffer = self.buffer()
+            const anchor = sit.TextBufferCreateChildAnchor(buffer, sit.TextBufferEndIter(buffer))
+            const sep = sit.NewSeparator(.Horizontal)
+            sep.SetSizeRequest(360, -1)
+            sep.SetMarginTop(8)
+            sep.SetMarginBottom(8)
+            self.text().AddChildAtAnchor(sep, anchor)
+            return
+        }
+        if b.Marker() != "" { self.append(b.Marker() + " ") }
+        for r in b.Runs().Items() { self.insertRun(r, b.Kind() == BlockKind.Preformatted) }
+    }
+
+    fn insertRun(self, r Run, preformatted bool) void {
+        const start = self.length()
+        self.append(r.Text())
+        const style = r.Style()
+        if (style & 1) != 0 { self.mark("bold", start) }
+        if (style & 2) != 0 { self.mark("italic", start) }
+        if (style & 4) != 0 { self.mark("underline", start) }
+        if (style & 8) != 0 { self.mark("strike", start) }
+        if (style & 16) != 0 && !preformatted { self.mark("code", start) }
+        if (style & 32) != 0 { self.mark("sup", start) }
+        if (style & 64) != 0 { self.mark("sub", start) }
+        if (style & 128) != 0 { self.mark("small", start) }
+        if r.Href() != "" { self.markWith(self.linkTag(r.Href()), start) }
+    }
+
+    fn insertImage(self, b Block) void {
+        const buffer = self.buffer()
+        const anchor = sit.TextBufferCreateChildAnchor(buffer, sit.TextBufferEndIter(buffer))
+        const pic = sit.NewPicture()
+        pic.SetCanShrink(true)
+        pic.SetContentFit(.Contain)
+        pic.SetAlternativeText(b.Alt())
+        if b.Alt() != "" { pic.SetTooltipText(b.Alt()) }
+        pic.AddCssClass("news-article-image")
+        pic.SetSizeRequest(1, 1)
+        const href = b.Runs().At(0).Href() if b.Runs().Size() > 0 else ""
+        if href != "" {
+            pic.SetCursor(sit.NewCursorFromName("pointer"))
+            const c = sit.NewGestureClick()
+            const owner = self.Clone()
+            discard c.OnReleased(fn(presses i32, x f64, y f64) void capture($owner, $href) {
+                discard presses
+                discard x
+                discard y
+                owner.openLink().Emit(strings.Copy(href))
+            })
+            pic.AddController(c)
+        }
+        self.text().AddChildAtAnchor(pic, anchor)
+        const cancel = self.loading()
+        const owner = self.Clone()
+        const address = b.Src()
+        fibers.Start(fn() void capture(pic, $cancel, $owner, $address) {
+            const loaded = ImageCacheGetDefault().Load(address, 1600, false, cancel)
+            if cancel.IsCancelled() return
+            const tex = loaded else {
+                pic.SetVisible(false)
+                return
+            }
+            pic.SetPaintable(tex)
+            owner.pictures().Add(articlePicture { picture = pic texture = tex })
+            owner.fitPicture(pic, tex)
+        })
+    }
+
+    fn fitPicture(self, pic sit.Picture, tex sit.Texture) void {
+        const text = self.text()
+        const room = text.GetWidth() - text.GetLeftMargin() - text.GetRightMargin() - 8
+        const w = numeric.MinInt(tex.GetWidth(), 640 if room < 100 else room)
+        const h = values.IntOfF64(f64.From(w) * f64.From(tex.GetHeight()) / f64.From(tex.GetWidth()))
+        const asked = pic.GetSizeRequest()
+        if asked[0] != w || asked[1] != h { pic.SetSizeRequest(w, h) }
+    }
+
+    fn allocated(self) void {
+        const width = self.base().GetWidth()
+        const unchanged = cells.Read(self.cell, fn(data articleViewData) bool capture(width) { data.lastWidth == width || data.refitId != 0 })
+        if unchanged return
+        const owner = self.Clone()
+        const id = sit.AddIdle(200, fn() bool capture($owner) {
+            owner.cell.Edit(fn(&data articleViewData) void { data.refitId = 0 })
+            for shown in owner.pictures().Items() { owner.fitPicture(shown.picture, shown.texture) }
+            false
+        })
+        self.cell.Edit(fn(&data articleViewData) void capture(width, id) {
+            data.lastWidth = width
+            data.refitId = id
+        })
+    }
+
+    fn connect(self) void {
+        const click = sit.NewGestureClick()
+        click.SetButton(1)
+        const pressed = self.Clone()
+        discard click.OnReleased(fn(presses i32, x f64, y f64) void capture($pressed) {
+            discard presses
+            const href = pressed.linkAt(x, y) else { return }
+            if !pressed.buffer().GetHasSelection() { pressed.openLink().Emit(href) }
+        })
+        self.text().AddController(click)
+        const motion = sit.NewEventControllerMotion()
+        const moved = self.Clone()
+        discard motion.OnMotion(fn(x f64, y f64) void capture($moved) {
+            const over = moved.linkAt(x, y).IsSome()
+            const before = cells.Read(moved.cell, fn(data articleViewData) bool { data.hoveringLink })
+            if over == before return
+            moved.cell.Edit(fn(&data articleViewData) void capture(over) { data.hoveringLink = over })
+            moved.text().SetCursorFromName("pointer" if over else "text")
+        })
+        self.text().AddController(motion)
+        const sized = self.Clone()
+        discard self.base().OnAllocated(fn() void capture($sized) { sized.allocated() })
+        const colored = self.Clone()
+        sinty.OnAccentChanged(self.base(), fn() void capture($colored) { colored.recolor() })
+        const styled = self.Clone()
+        sinty.OnStyleRecolored(fn() void capture($styled) { styled.recolor() })
+    }
+}
+
+fn italicStyle() f64 { 2.0 }
+
+fn addTag(table sit.TextTagTable, name String) sit.TextTag {
+    const t = sit.NewTextTag(name)
+    discard table.Add(t)
+    t
+}
+
+fn colorText(color sit.Rgba, alpha String) String {
+    "rgba(" + channelText(color.Red) + "," + channelText(color.Green) + "," + channelText(color.Blue) + "," + alpha + ")"
+}
+
+fn channelText(value f64) String { format.I32(values.IntOfF64(value * 255.0 + 0.5)) }
+
+fn blockTag(b Block) String {
+    match b.Kind() {
+        Heading: "h" + format.I32(numeric.ClampInt(b.Level(), 1, 6))
+        Preformatted: "pre"
+        Caption: "caption"
+        Image: "center"
+        Rule: "center"
+        _: "p" if b.Indent() == 0 else ""
+    }
+}
+
+fn NoArticleView() ArticleView { ArticleView { native = .None cell = cells.NullCell<articleViewData>() } }
+
+fn plainLabel(classes [String]) sit.Label {
+    const label = sit.NewLabel("")
+    label.SetXalign(0.0)
+    for name in classes { label.AddCssClass(name) }
+    label
+}
+
+fn NewArticleView() ArticleView {
+    const base = sit.NewBox(.Vertical, 6)
+    base.AddCssClass("news-article")
+    base.SetMarginTop(64)
+    base.SetMarginBottom(48)
+    base.SetMarginStart(32)
+    base.SetMarginEnd(32)
+    const source = plainLabel(["news-article-source"])
+    source.SetEllipsize(.End)
+    base.Append(source)
+    const title = plainLabel(["news-article-title"])
+    title.SetWrap(true)
+    title.SetWrapMode(.WordChar)
+    title.SetSelectable(true)
+    title.SetCanFocus(false)
+    base.Append(title)
+    const meta = plainLabel(["dim-label"])
+    meta.SetWrap(true)
+    meta.SetMarginBottom(12)
+    base.Append(meta)
+    const notice = sit.NewBox(.Horizontal, 8)
+    notice.SetMarginBottom(12)
+    notice.SetVisible(false)
+    const spinner = sit.NewSpinner()
+    spinner.SetVisible(false)
+    notice.Append(spinner)
+    const said = plainLabel(["dim-label", "caption"])
+    said.SetEllipsize(.End)
+    notice.Append(said)
+    const button = sit.NewButton()
+    button.AddCssClass("flat")
+    button.AddCssClass("caption")
+    notice.Append(button)
+    base.Append(notice)
+    const buffer = sit.NewTextBuffer(.None)
+    const text = sit.NewTextViewWithBuffer(buffer)
+    text.SetEditable(false)
+    text.SetCursorVisible(false)
+    text.SetWrapMode(.WordChar)
+    text.SetPixelsBelowLines(2)
+    text.AddCssClass("news-article-body")
+    text.SetVexpand(true)
+    base.Append(text)
+    const made = ArticleView {
+        native = .Some(base)
+        cell = cells.NewCell(articleViewData {
+            sourceLabel = source titleLabel = title metaLabel = meta noticeBox = notice noticeLabel = said noticeButton = button noticeSpinner = spinner
+            text = text buffer = buffer loading = streams.NoCancellable()
+            links = cells.NewList<articleLink>(copyArticleLink, sameArticleLink) pictures = cells.NewList<articlePicture>(copyArticlePicture, sameArticlePicture)
+            hoveringLink = false baseUrl = "" lastWidth = 0 refitId = 0
+            openLinkEvent = cells.NewSignal<String>() noticeActionEvent = cells.NewSignal<bool>()
+        })
+    }
+    const pressed = made.Clone()
+    discard button.OnClicked(fn() void capture($pressed) { pressed.noticeAction().Emit(true) })
+    made.createTags()
+    made.connect()
+    made
+}
+
+fn copyArticleLink(value articleLink) articleLink { articleLink { tag = value.tag href = strings.Copy(value.href) } }
+
+fn sameArticleLink(left articleLink, right articleLink) bool { left.tag.Identity() == right.tag.Identity() }
+
+fn copyArticlePicture(value articlePicture) articlePicture { articlePicture { picture = value.picture texture = value.texture } }
+
+fn sameArticlePicture(left articlePicture, right articlePicture) bool {
+    discard left
+    discard right
+    false
+}
+
+fn formatFullDate(stamp i64) String {
+    const dt = platform.DateTimeFromUnixLocal(stamp)
+    values.Replaced(dt.Format(i18n.Tr("%A, %e %B %Y at %H:%M")), "  ", " ")
+}

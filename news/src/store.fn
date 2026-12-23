@@ -1,0 +1,820 @@
+package news
+
+import sinty.appcore
+import sinty.cells
+import sinty.jsondoc
+import sinty.values
+import sit
+import std.text as strings
+
+struct feedData {
+    id String
+    url String
+    siteUrl String
+    etag String
+    lastModified String
+    lastChecked i64
+    lastParsed i64
+    title String
+    folder String
+    error String
+    fullText String
+    unread i32
+    busy bool
+    changedEvent cells.Signal0
+}
+
+struct Feed implements cells.Handle<Feed> {
+    cell cells.Cell<feedData>
+
+    fn Clone(self) Feed { Feed { cell = self.cell.Clone() } }
+
+    fn Same(self, other Feed) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data feedData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Url(self) String { cells.Read(self.cell, fn(data feedData) String { strings.Copy(data.url) }) }
+
+    fn SetUrl(self, value String) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.url = strings.Copy(value) }) }
+
+    fn SiteUrl(self) String { cells.Read(self.cell, fn(data feedData) String { strings.Copy(data.siteUrl) }) }
+
+    fn SetSiteUrl(self, value String) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.siteUrl = strings.Copy(value) }) }
+
+    fn Etag(self) String { cells.Read(self.cell, fn(data feedData) String { strings.Copy(data.etag) }) }
+
+    fn SetEtag(self, value String) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.etag = strings.Copy(value) }) }
+
+    fn LastModified(self) String { cells.Read(self.cell, fn(data feedData) String { strings.Copy(data.lastModified) }) }
+
+    fn SetLastModified(self, value String) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.lastModified = strings.Copy(value) }) }
+
+    fn LastChecked(self) i64 { cells.Read(self.cell, fn(data feedData) i64 { data.lastChecked }) }
+
+    fn SetLastChecked(self, value i64) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.lastChecked = value }) }
+
+    fn LastParsed(self) i64 { cells.Read(self.cell, fn(data feedData) i64 { data.lastParsed }) }
+
+    fn SetLastParsed(self, value i64) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.lastParsed = value }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data feedData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Folder(self) String { cells.Read(self.cell, fn(data feedData) String { strings.Copy(data.folder) }) }
+
+    fn SetFolder(self, value String) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.folder = strings.Copy(value) }) }
+
+    fn Error(self) String { cells.Read(self.cell, fn(data feedData) String { strings.Copy(data.error) }) }
+
+    fn SetError(self, value String) void {
+        self.cell.Edit(fn(&data feedData) void capture(value) { data.error = strings.Copy(value) })
+        self.changed().Emit()
+    }
+
+    fn FullText(self) String { cells.Read(self.cell, fn(data feedData) String { strings.Copy(data.fullText) }) }
+
+    fn SetFullText(self, value String) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.fullText = strings.Copy(value) }) }
+
+    fn Unread(self) i32 { cells.Read(self.cell, fn(data feedData) i32 { data.unread }) }
+
+    fn SetUnread(self, value i32) void { self.cell.Edit(fn(&data feedData) void capture(value) { data.unread = value }) }
+
+    fn Busy(self) bool { cells.Read(self.cell, fn(data feedData) bool { data.busy }) }
+
+    fn SetBusy(self, value bool) void {
+        self.cell.Edit(fn(&data feedData) void capture(value) { data.busy = value })
+        self.changed().Emit()
+    }
+
+    fn changed(self) cells.Signal0 { cells.Read(self.cell, fn(data feedData) cells.Signal0 { data.changedEvent.Clone() }) }
+
+    /// Runs a handler when the feed starts or stops updating or its error changes.
+    fn OnChanged(self, $handler fn() void) u64 { self.changed().Connect($handler) }
+
+    fn DisconnectHandler(self, id u64) void { self.changed().Disconnect(id) }
+
+    fn DisplayTitle(self) String {
+        if self.Title() != "" return self.Title()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = appcore.ParseUri(self.Url()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return cells.Or(got.GetHost(), self.Url())
+        }
+        match failure {
+            Some(e): {
+                return self.Url()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+}
+
+fn NoFeed() Feed { Feed { cell = cells.NullCell<feedData>() } }
+
+fn feedFields() feedData {
+
+    feedData {
+        id = ""
+        url = ""
+        siteUrl = ""
+        etag = ""
+        lastModified = ""
+        lastChecked = 0
+        lastParsed = 0
+        title = ""
+        folder = ""
+        error = ""
+        fullText = "auto"
+        unread = 0
+        busy = false
+        changedEvent = cells.NewSignal0()
+    }
+}
+
+fn freshFeed() Feed {
+
+    Feed { cell = cells.NewCell(feedFields()) }
+}
+
+fn NewFeed() Feed {
+    const made = freshFeed()
+    made
+}
+
+struct storeData {
+    feeds cells.List<Feed>
+    folders cells.List<String>
+    articles cells.Map<String, Article>
+    refreshMinutes i32
+    keepDays i32
+    markReadOnOpen bool
+    unreadOnly bool
+    legacySettings bool
+    lastRefresh i64
+    dir String
+    dirty cells.Set<String>
+    metaDirty bool
+    saveId u32
+    feedsChangedEvent cells.Signal<bool>
+    articlesChangedEvent cells.Signal<bool>
+    countsChangedEvent cells.Signal<bool>
+}
+
+struct Store implements cells.Handle<Store> {
+    cell cells.Cell<storeData>
+
+    fn Clone(self) Store { Store { cell = self.cell.Clone() } }
+
+    fn Same(self, other Store) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Feeds(self) cells.List<Feed> { cells.Read(self.cell, fn(data storeData) cells.List<Feed> { data.feeds.Clone() }) }
+
+    fn SetFeeds(self, value cells.List<Feed>) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.feeds = value.Clone() }) }
+
+    fn Folders(self) cells.List<String> { cells.Read(self.cell, fn(data storeData) cells.List<String> { data.folders.Clone() }) }
+
+    fn SetFolders(self, value cells.List<String>) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.folders = value.Clone() }) }
+
+    fn Articles(self) cells.Map<String, Article> { cells.Read(self.cell, fn(data storeData) cells.Map<String, Article> { data.articles.Clone() }) }
+
+    fn SetArticles(self, value cells.Map<String, Article>) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.articles = value.Clone() }) }
+
+    fn RefreshMinutes(self) i32 { cells.Read(self.cell, fn(data storeData) i32 { data.refreshMinutes }) }
+
+    fn SetRefreshMinutes(self, value i32) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.refreshMinutes = value }) }
+
+    fn KeepDays(self) i32 { cells.Read(self.cell, fn(data storeData) i32 { data.keepDays }) }
+
+    fn SetKeepDays(self, value i32) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.keepDays = value }) }
+
+    fn MarkReadOnOpen(self) bool { cells.Read(self.cell, fn(data storeData) bool { data.markReadOnOpen }) }
+
+    fn SetMarkReadOnOpen(self, value bool) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.markReadOnOpen = value }) }
+
+    fn UnreadOnly(self) bool { cells.Read(self.cell, fn(data storeData) bool { data.unreadOnly }) }
+
+    fn SetUnreadOnly(self, value bool) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.unreadOnly = value }) }
+
+    fn LegacySettings(self) bool { cells.Read(self.cell, fn(data storeData) bool { data.legacySettings }) }
+
+    fn SetLegacySettings(self, value bool) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.legacySettings = value }) }
+
+    fn LastRefresh(self) i64 { cells.Read(self.cell, fn(data storeData) i64 { data.lastRefresh }) }
+
+    fn SetLastRefresh(self, value i64) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.lastRefresh = value }) }
+
+    fn Dir(self) String { cells.Read(self.cell, fn(data storeData) String { strings.Copy(data.dir) }) }
+
+    fn SetDir(self, value String) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.dir = strings.Copy(value) }) }
+
+    fn Dirty(self) cells.Set<String> { cells.Read(self.cell, fn(data storeData) cells.Set<String> { data.dirty.Clone() }) }
+
+    fn SetDirty(self, value cells.Set<String>) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.dirty = value.Clone() }) }
+
+    fn MetaDirty(self) bool { cells.Read(self.cell, fn(data storeData) bool { data.metaDirty }) }
+
+    fn SetMetaDirty(self, value bool) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.metaDirty = value }) }
+
+    fn SaveId(self) u32 { cells.Read(self.cell, fn(data storeData) u32 { data.saveId }) }
+
+    fn SetSaveId(self, value u32) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.saveId = value }) }
+
+    fn OnFeedsChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.feedsChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitFeedsChanged(self) void { cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.feedsChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetFeedsChanged(self, id u64) void { cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.feedsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnArticlesChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.articlesChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitArticlesChanged(self) void { cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.articlesChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetArticlesChanged(self, id u64) void { cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.articlesChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnCountsChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.countsChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitCountsChanged(self) void { cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.countsChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetCountsChanged(self, id u64) void { cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.countsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.feedsChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.articlesChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data storeData) cells.Signal<bool> { data.countsChangedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Feed(self, id String) Feed {
+        for f in self.Feeds().Items() {
+            if f.IdValue() == id return f
+        }
+        return NoFeed()
+    }
+
+    fn FeedByUrl(self, url String) Feed {
+        for f in self.Feeds().Items() {
+            if f.Url() == url return f
+        }
+        return NoFeed()
+    }
+
+    fn AddFeed(self, url String, title String, siteUrl String, folder String) Feed {
+        const existing = self.FeedByUrl(url)
+        if !existing.IsNull() return existing
+        const f = NewFeed()
+        f.SetIdValue(values.NewUuid())
+        f.SetUrl(strings.Copy(url))
+        f.SetTitle(strings.Copy(title))
+        f.SetSiteUrl(strings.Copy(siteUrl))
+        f.SetFolder(strings.Copy(folder))
+        if folder != "" && !self.Folders().Contains(folder) {
+            self.Folders().Add(strings.Copy(folder))
+        }
+        self.Feeds().Add(f.Clone())
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+        self.EmitFeedsChanged()
+        return f
+    }
+
+    fn RemoveFeed(self, f Feed) void {
+        discard self.Feeds().Remove(f)
+        const drop = cells.Texts()
+        const table = self.Articles()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            if entry.FeedId() == f.IdValue() {
+                drop.Add(strings.Copy(key))
+            }
+        }
+        for k in drop.Items() {
+            discard self.Articles().Unset(k)
+        }
+        discard values.RemoveFile(self.ArticlePath(f.IdValue()))
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+        self.EmitFeedsChanged()
+        self.EmitArticlesChanged()
+        self.EmitCountsChanged()
+    }
+
+    fn AddFolder(self, name String) void {
+        const n = cells.Strip(name)
+        if n == "" || self.Folders().Contains(n) return
+        self.Folders().Add(strings.Copy(n))
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+        self.EmitFeedsChanged()
+    }
+
+    fn RenameFolder(self, oldName String, newName String) void {
+        const n = cells.Strip(newName)
+        if n == "" || n == oldName return
+        const i = self.Folders().IndexOf(oldName)
+        if i < 0 return
+        if self.Folders().Contains(n) {
+            discard self.Folders().RemoveAt(i)
+        } else {
+            self.Folders().Set(i, strings.Copy(n))
+        }
+        for f in self.Feeds().Items() {
+            if f.Folder() == oldName {
+                f.SetFolder(strings.Copy(n))
+            }
+        }
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+        self.EmitFeedsChanged()
+    }
+
+    fn RemoveFolder(self, name String) void {
+        discard self.Folders().Remove(name)
+        for f in self.Feeds().Items() {
+            if f.Folder() == name {
+                f.SetFolder("")
+            }
+        }
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+        self.EmitFeedsChanged()
+    }
+
+    fn MoveFeed(self, f Feed, folder String) void {
+        f.SetFolder(strings.Copy(folder))
+        if folder != "" && !self.Folders().Contains(folder) {
+            self.Folders().Add(strings.Copy(folder))
+        }
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+        self.EmitFeedsChanged()
+    }
+
+    fn RenameFeed(self, f Feed, title String) void {
+        f.SetTitle(cells.Strip(title))
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+        self.EmitFeedsChanged()
+    }
+
+    fn SetFullText(self, f Feed, mode String) void {
+        const m Option<String> = .Some(strings.Copy(mode)) if mode == "always" || mode == "never" else .Some("auto")
+        if cells.IsText(m, f.FullText()) return
+        f.SetFullText(cells.OrEmpty(m))
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+    }
+
+    fn TouchMeta(self) void {
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+    }
+
+    fn Merge(self, f Feed, parsed ParsedFeed, now i64) i32 {
+        var added = 0
+        if f.Title() == "" && parsed.Title() != "" {
+            f.SetTitle(parsed.Title())
+        }
+        if parsed.SiteUrl() != "" {
+            f.SetSiteUrl(parsed.SiteUrl())
+        }
+        f.SetLastParsed(now)
+        const seenKeys = cells.TextSet()
+        for item in parsed.Items().Items() {
+            item.SetFeedId(f.IdValue())
+            const k = item.Key()
+            if seenKeys.Has(k) continue
+            discard seenKeys.Add(strings.Copy(k))
+            const old = values.ValueOr<Article>(self.Articles().Get(k), NoArticle())
+            if !old.IsNull() {
+                old.SetFetched(now)
+                if old.Title() != item.Title() || old.Content() != item.Content() {
+                    old.SetTitle(item.Title())
+                    old.ApplyContent(item.Content())
+                    old.SetLink(item.Link())
+                    if item.Thumbnail() != "" {
+                        old.SetThumbnail(item.Thumbnail())
+                    }
+                }
+                continue
+            }
+            item.SetFetched(now)
+            if item.Published() == 0 || item.Published() > now + 86400 {
+                item.SetPublished(now)
+            }
+            if self.KeepDays() > 0 && item.Published() < now - i64.From(self.KeepDays()) * 86400 {
+                item.SetUnread(false)
+            }
+            self.Articles().Set(strings.Copy(k), item.Clone())
+            added += 1
+        }
+        self.Prune(f, now)
+        self.UpdateCounts()
+        discard self.Dirty().Add(f.IdValue())
+        self.SetMetaDirty(true)
+        self.SaveSoon()
+        if added > 0 {
+            self.EmitArticlesChanged()
+        }
+        return added
+    }
+
+    fn Prune(self, f Feed, now i64) void {
+        const mine = cells.Handles<Article>()
+        for a in self.Articles().Values().Items() {
+            if a.FeedId() == f.IdValue() {
+                mine.Add(a.Clone())
+            }
+        }
+        mine.Sort(fn(a Article, b Article) i32 {
+            -1 if a.Published() > b.Published() else (1 if a.Published() < b.Published() else 0)
+        })
+        var kept = 0
+        for a in mine.Items() {
+            const inFeed = a.Fetched() == f.LastParsed()
+            const old = self.KeepDays() > 0 && a.Published() < now - i64.From(self.KeepDays()) * 86400
+            if !a.Starred() && !a.Unread() && !inFeed && (old || kept >= 1000) {
+                discard self.Articles().Unset(a.Key())
+                continue
+            }
+            kept += 1
+        }
+    }
+
+    fn UpdateCounts(self) void {
+        const counts = cells.TextMap<i32>(fn(value i32) i32 { value })
+        for a in self.Articles().Values().Items() {
+            if a.Unread() {
+                counts.Set(a.FeedId(), values.ValueOr<i32>(counts.Get(a.FeedId()), 0) + 1)
+            }
+        }
+        for f in self.Feeds().Items() {
+            const n = values.ValueOr<i32>(counts.Get(f.IdValue()), 0) if counts.Has(f.IdValue()) else 0
+            if f.Unread() != n {
+                f.SetUnread(n)
+            }
+        }
+        self.EmitCountsChanged()
+    }
+
+    fn TotalUnread(self) i32 {
+        var n = 0
+        for f in self.Feeds().Items() {
+            n += f.Unread()
+        }
+        return n
+    }
+
+    fn TotalStarred(self) i32 {
+        var n = 0
+        for a in self.Articles().Values().Items() {
+            if a.Starred() {
+                n += 1
+            }
+        }
+        return n
+    }
+
+    fn SetUnread(self, a Article, unread bool) void {
+        if a.Unread() == unread return
+        a.SetUnread(unread)
+        discard self.Dirty().Add(a.FeedId())
+        self.UpdateCounts()
+        self.SaveSoon()
+    }
+
+    fn SetStarred(self, a Article, starred bool) void {
+        if a.Starred() == starred return
+        a.SetStarred(starred)
+        discard self.Dirty().Add(a.FeedId())
+        self.EmitCountsChanged()
+        self.SaveSoon()
+    }
+
+    fn MarkRead(self, list cells.List<Article>) i32 {
+        var n = 0
+        for a in list.Items() {
+            if !a.Unread() continue
+            a.SetUnread(false)
+            discard self.Dirty().Add(a.FeedId())
+            n += 1
+        }
+        if n > 0 {
+            self.UpdateCounts()
+            self.SaveSoon()
+        }
+        return n
+    }
+
+    fn ImportEntries(self, entries cells.List<OpmlEntry>) cells.List<Feed> {
+        const added = cells.Handles<Feed>()
+        for e in entries.Items() {
+            const url = NormalizeAddress(e.XmlUrl())
+            if url == "" || !self.FeedByUrl(url).IsNull() continue
+            const f = NewFeed()
+            f.SetIdValue(values.NewUuid())
+            f.SetUrl(strings.Copy(url))
+            f.SetTitle(e.Title() if e.Title() != e.XmlUrl() else "")
+            f.SetSiteUrl(e.HtmlUrl())
+            f.SetFolder(e.Folder())
+            if e.Folder() != "" && !self.Folders().Contains(e.Folder()) {
+                self.Folders().Add(e.Folder())
+            }
+            self.Feeds().Add(f.Clone())
+            added.Add(f.Clone())
+        }
+        if added.Size() > 0 {
+            self.SetMetaDirty(true)
+            self.SaveSoon()
+            self.EmitFeedsChanged()
+        }
+        return added
+    }
+
+    fn ExportEntries(self) cells.List<OpmlEntry> {
+        const list = cells.Handles<OpmlEntry>()
+        for f in self.Feeds().Items() {
+            list.Add(NewOpmlEntry(f.DisplayTitle(), f.Url(), f.SiteUrl(), f.Folder()))
+        }
+        return list
+    }
+
+    fn MetaPath(self) String {
+        return values.JoinPath([self.Dir(), "feeds.json"])
+    }
+
+    fn ArticlePath(self, feedId String) String {
+        return values.JoinPath([self.Dir(), "articles", feedId + ".json"])
+    }
+
+    fn Load(self) Result<bool, values.Fault> {
+        self.Feeds().Clear()
+        self.Folders().Clear()
+        self.Articles().Clear()
+        if !values.FileExists(self.MetaPath()) return .Ok(true)
+        const p = jsondoc.NewParser()
+        const got = p.LoadFromFile(self.MetaPath()) else fault { return .Err(fault) }
+        const root = p.GetRoot()
+        if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return .Ok(true)
+        const o = root.GetObject()
+        self.SetLegacySettings(o.HasMember("refresh_minutes") || o.HasMember("keep_days") || o.HasMember("mark_read_on_open"))
+        self.SetRefreshMinutes(values.IntOfI64(StoreIget(o, "refresh_minutes", 30)))
+        self.SetKeepDays(values.IntOfI64(StoreIget(o, "keep_days", 30)))
+        self.SetMarkReadOnOpen(StoreBget(o, "mark_read_on_open", true))
+        self.SetUnreadOnly(StoreBget(o, "unread_only", false))
+        self.SetLastRefresh(StoreIget(o, "last_refresh", 0))
+        if o.HasMember("folders") {
+            for n in o.GetArrayMember("folders").GetElements().Items() {
+                const name = n.GetString()
+                if !name.IsNone() && !cells.IsText(name, "") && !self.Folders().Contains(cells.OrEmpty(name)) {
+                    self.Folders().Add(cells.OrEmpty(name))
+                }
+            }
+        }
+        if o.HasMember("feeds") {
+            for n in o.GetArrayMember("feeds").GetElements().Items() {
+                if n.GetNodeType() != jsondoc.NodeType.Object continue
+                const fo = n.GetObject()
+                const f = NewFeed()
+                f.SetIdValue(StoreSget(fo, "id", ""))
+                f.SetUrl(StoreSget(fo, "url", ""))
+                if f.IdValue() == "" || f.Url() == "" continue
+                f.SetTitle(StoreSget(fo, "title", ""))
+                f.SetSiteUrl(StoreSget(fo, "site_url", ""))
+                f.SetFolder(StoreSget(fo, "folder", ""))
+                f.SetEtag(StoreSget(fo, "etag", ""))
+                f.SetLastModified(StoreSget(fo, "last_modified", ""))
+                f.SetLastChecked(StoreIget(fo, "last_checked", 0))
+                f.SetLastParsed(StoreIget(fo, "last_parsed", 0))
+                f.SetError(StoreSget(fo, "error", ""))
+                f.SetFullText(StoreSget(fo, "full_text", "auto"))
+                self.Feeds().Add(f.Clone())
+                self.LoadArticles(f)
+            }
+        }
+        self.UpdateCounts()
+        .Ok(true)
+    }
+
+    fn LoadArticles(self, f Feed) void {
+        const path = self.ArticlePath(f.IdValue())
+        if !values.FileExists(path) return
+        const p = jsondoc.NewParser()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = p.LoadFromFile(path) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Could not read " + path + ": " + e.Message)
+                return
+            }
+            None: {}
+        }
+        const root = p.GetRoot()
+        if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Array return
+        for n in root.GetArray().GetElements().Items() {
+            if n.GetNodeType() != jsondoc.NodeType.Object continue
+            const o = n.GetObject()
+            const a = NewArticle()
+            a.SetFeedId(f.IdValue())
+            a.SetGuid(StoreSget(o, "guid", ""))
+            if a.Guid() == "" continue
+            a.SetTitle(StoreSget(o, "title", ""))
+            a.SetLink(StoreSget(o, "link", ""))
+            a.SetAuthor(StoreSget(o, "author", ""))
+            a.ApplyContent(StoreSget(o, "content", ""))
+            a.SetThumbnail(StoreSget(o, "thumbnail", ""))
+            a.SetPublished(StoreIget(o, "published", 0))
+            a.SetFetched(StoreIget(o, "fetched", 0))
+            a.SetUnread(StoreBget(o, "unread", true))
+            a.SetStarred(StoreBget(o, "starred", false))
+            self.Articles().Set(a.Key(), a.Clone())
+        }
+    }
+
+    fn SaveSoon(self) void {
+        if self.SaveId() != 0 return
+        const owner = self.Clone()
+        self.SetSaveId(sit.AddTimeout(0, 1200, fn() bool capture($owner) {
+            owner.SetSaveId(0)
+            owner.SaveNow()
+            return false
+        }))
+    }
+
+    fn SaveNow(self) void {
+        if self.SaveId() != 0 {
+            discard sit.RemoveSource(self.SaveId())
+            self.SetSaveId(0)
+        }
+        discard values.MakeDirectories(values.JoinPath([self.Dir(), "articles"]))
+        if self.MetaDirty() {
+            self.SetMetaDirty(false)
+            const b = jsondoc.NewBuilder()
+            b.BeginObject()
+            b.SetMemberName("unread_only")
+            b.AddBooleanValue(self.UnreadOnly())
+            b.SetMemberName("last_refresh")
+            b.AddIntValue(self.LastRefresh())
+            b.SetMemberName("folders")
+            b.BeginArray()
+            for s in self.Folders().Items() {
+                b.AddStringValue(s)
+            }
+            b.EndArray()
+            b.SetMemberName("feeds")
+            b.BeginArray()
+            for f in self.Feeds().Items() {
+                b.BeginObject()
+                b.SetMemberName("id")
+                b.AddStringValue(f.IdValue())
+                b.SetMemberName("url")
+                b.AddStringValue(f.Url())
+                b.SetMemberName("title")
+                b.AddStringValue(f.Title())
+                b.SetMemberName("site_url")
+                b.AddStringValue(f.SiteUrl())
+                b.SetMemberName("folder")
+                b.AddStringValue(f.Folder())
+                b.SetMemberName("etag")
+                b.AddStringValue(f.Etag())
+                b.SetMemberName("last_modified")
+                b.AddStringValue(f.LastModified())
+                b.SetMemberName("last_checked")
+                b.AddIntValue(f.LastChecked())
+                b.SetMemberName("last_parsed")
+                b.AddIntValue(f.LastParsed())
+                b.SetMemberName("error")
+                b.AddStringValue(f.Error())
+                b.SetMemberName("full_text")
+                b.AddStringValue(f.FullText())
+                b.EndObject()
+            }
+            b.EndArray()
+            b.EndObject()
+            self.WriteJson(self.MetaPath(), b.GetRoot())
+        }
+        for id in self.Dirty().Keys().Items() {
+            const b = jsondoc.NewBuilder()
+            b.BeginArray()
+            for a in self.Articles().Values().Items() {
+                if a.FeedId() != id continue
+                b.BeginObject()
+                b.SetMemberName("guid")
+                b.AddStringValue(a.Guid())
+                b.SetMemberName("title")
+                b.AddStringValue(a.Title())
+                b.SetMemberName("link")
+                b.AddStringValue(a.Link())
+                b.SetMemberName("author")
+                b.AddStringValue(a.Author())
+                b.SetMemberName("content")
+                b.AddStringValue(a.Content())
+                b.SetMemberName("thumbnail")
+                b.AddStringValue(a.Thumbnail())
+                b.SetMemberName("published")
+                b.AddIntValue(a.Published())
+                b.SetMemberName("fetched")
+                b.AddIntValue(a.Fetched())
+                b.SetMemberName("unread")
+                b.AddBooleanValue(a.Unread())
+                b.SetMemberName("starred")
+                b.AddBooleanValue(a.Starred())
+                b.EndObject()
+            }
+            b.EndArray()
+            if !self.Feed(id).IsNull() {
+                self.WriteJson(self.ArticlePath(id), b.GetRoot())
+            }
+        }
+        self.Dirty().Clear()
+    }
+
+    fn WriteJson(self, path String, node jsondoc.Node) void {
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(node)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.WriteFile(path, values.OctetsOfText(gen.ToData())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Could not save " + path + ": " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoStore() Store { Store { cell = cells.NullCell<storeData>() } }
+
+fn storeFields() storeData {
+
+    storeData {
+        feeds = cells.Handles<Feed>()
+        folders = cells.Texts()
+        articles = cells.TextMap<Article>(fn(value Article) Article { value.Clone() })
+        refreshMinutes = 30
+        keepDays = 30
+        markReadOnOpen = true
+        unreadOnly = false
+        legacySettings = false
+        lastRefresh = 0
+        dir = ""
+        dirty = cells.TextSet()
+        metaDirty = false
+        saveId = 0
+        feedsChangedEvent = cells.NewSignal<bool>()
+        articlesChangedEvent = cells.NewSignal<bool>()
+        countsChangedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshStore() Store {
+
+    Store { cell = cells.NewCell(storeFields()) }
+}
+
+fn NewStore(dir String) Store {
+    const made = freshStore()
+    made.SetDir(strings.Copy(dir))
+    made
+}
+
+fn StoreDefaultDir() String {
+    return values.JoinPath([values.UserDataDirectory(), "singularity-news"])
+}
+
+fn StoreSget(o jsondoc.Object, k String, def String) String {
+    return o.GetStringMember(k) if o.HasMember(k) && o.GetMember(k).GetValueKind() == jsondoc.ValueKind.Text else strings.Copy(def)
+}
+
+fn StoreIget(o jsondoc.Object, k String, def i64) i64 {
+    return o.GetIntMember(k) if o.HasMember(k) && o.GetMember(k).GetValueKind() == jsondoc.ValueKind.Int else def
+}
+
+fn StoreBget(o jsondoc.Object, k String, def bool) bool {
+    return o.GetBooleanMember(k) if o.HasMember(k) && o.GetMember(k).GetValueKind() == jsondoc.ValueKind.Bool else def
+}

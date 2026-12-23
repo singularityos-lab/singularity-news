@@ -1,0 +1,417 @@
+package news
+
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+fn argumentText(args jsondoc.Object, key String) String {
+    return cells.Strip(args.GetStringMember(key)) if args.HasMember(key) else ""
+}
+
+fn plainArticle(a Article) String {
+    const sb = cells.NewWriter()
+    for block in Render(a.Content(), a.Link()).Items() {
+        const t = cells.Strip(values.Replaced(block.Text(), " ", " "))
+        if t == "" continue
+        if sb.Len() > 0 {
+            sb.Append("\n\n")
+        }
+        sb.Append(t)
+    }
+    return sb.Text()
+}
+
+fn clipText(s String, chars i32) String {
+    if cells.CharCount(s) <= chars return strings.Copy(s)
+    return cells.Strip(cells.Substring(s, 0, cells.CharOffset(s, chars))) + "..."
+}
+
+fn findFeed(app NewsApp, wanted String) Result<Feed, values.Fault> {
+    if wanted == "" {
+        return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "give the feed id or title from news_feeds"))
+    }
+    const found = app.Store().Feed(wanted)
+    const f = found.Clone() if !found.IsNull() else app.Store().FeedByUrl(wanted)
+    if !f.IsNull() return .Ok(f)
+    const w = platform.CaseFold(wanted)
+    for x in app.Store().Feeds().Items() {
+        if platform.CaseFold(x.DisplayTitle()) == w return .Ok(x)
+    }
+    for x in app.Store().Feeds().Items() {
+        if strings.Contains(platform.CaseFold(x.DisplayTitle()), w) return .Ok(x)
+    }
+    return .Err(values.NewFault("GLib.IOError.NOT_FOUND", "no feed " + wanted + "; see news_feeds"))
+}
+
+fn findArticle(app NewsApp, id String) Result<Article, values.Fault> {
+    if id == "" {
+        return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "give the article id from news_headlines"))
+    }
+    const a = values.ValueOr<Article>(app.Store().Articles().Get(id), NoArticle())
+    if a.IsNull() {
+        return .Err(values.NewFault("GLib.IOError.NOT_FOUND", "no article " + id + "; it may have expired"))
+    }
+    return .Ok(a)
+}
+
+fn sourceName(app NewsApp, a Article) String {
+    const f = app.Store().Feed(a.FeedId())
+    return f.DisplayTitle() if !f.IsNull() else a.SourceName()
+}
+
+fn writeHeadline(b jsondoc.Builder, app NewsApp, a Article) void {
+    b.BeginObject()
+    b.SetMemberName("id")
+    b.AddStringValue(a.Key())
+    b.SetMemberName("title")
+    b.AddStringValue(a.Title())
+    b.SetMemberName("source")
+    b.AddStringValue(sourceName(app, a))
+    if a.Published() > 0 {
+        b.SetMemberName("published")
+        b.AddStringValue(platform.DateTimeFromUnixLocal(a.Published()).FormatIso8601())
+    }
+    b.SetMemberName("unread")
+    b.AddBooleanValue(a.Unread())
+    if a.Starred() {
+        b.SetMemberName("starred")
+        b.AddBooleanValue(true)
+    }
+    const summary = clipText(plainArticle(a), 280)
+    if summary != "" {
+        b.SetMemberName("summary")
+        b.AddStringValue(summary)
+    }
+    if a.Link() != "" {
+        b.SetMemberName("link")
+        b.AddStringValue(a.Link())
+    }
+    b.EndObject()
+}
+
+/// Follows a site or feed and checks that it was saved.
+fn subscribeFeed(app NewsApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+    const address = NormalizeAddress(argumentText(args, "address"))
+    if address == "" { return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "give a site or feed address")) }
+    const got = app.Refresher().Fetcher().Resolve(address, streams.NoCancellable()) else fault { return .Err(fault) }
+    const r = got.Clone()
+    const b = jsondoc.NewBuilder()
+    b.BeginObject()
+    if r.Feed().IsNull() {
+        b.SetMemberName("choose_one")
+        b.BeginArray()
+        for l in r.Choices().Items() {
+            b.BeginObject()
+            b.SetMemberName("address")
+            b.AddStringValue(l.Url())
+            if l.Title() != "" {
+                b.SetMemberName("title")
+                b.AddStringValue(l.Title())
+            }
+            b.EndObject()
+        }
+        b.EndArray()
+        b.SetMemberName("note")
+        b.AddStringValue("the site has several feeds; call news_subscribe again with one address")
+    } else {
+        if !app.Store().FeedByUrl(r.Url()).IsNull() { return .Err(values.NewFault("GLib.IOError.EXISTS", "already following " + r.Url())) }
+        const feed = app.Store().AddFeed(r.Url(), r.Feed().Title(), r.Feed().SiteUrl(), argumentText(args, "folder"))
+        const now = values.RealMicros() / 1000000
+        feed.SetEtag(r.Fetch().Etag())
+        feed.SetLastModified(r.Fetch().LastModified())
+        feed.SetLastChecked(now)
+        const added = app.Store().Merge(feed, r.Feed(), now)
+        app.Store().SaveNow()
+        const check = NewStore(app.Store().Dir())
+        const done = check.Load() else fault { return .Err(fault) }
+        discard done
+        if check.FeedByUrl(r.Url()).IsNull() { return .Err(values.NewFault("GLib.IOError.FAILED", "the feed was not saved")) }
+        b.SetMemberName("following")
+        b.AddStringValue(feed.DisplayTitle())
+        b.SetMemberName("id")
+        b.AddStringValue(feed.IdValue())
+        b.SetMemberName("articles")
+        b.AddIntValue(i64.From(added))
+        b.SetMemberName("undo")
+        b.AddStringValue("news_unsubscribe with feed " + feed.IdValue())
+    }
+    b.EndObject()
+    .Ok(b.GetRoot())
+}
+
+/// Fetches every feed and tells what came.
+fn refreshFeeds(app NewsApp) jsondoc.Node {
+    const added = values.NewIntVar(0)
+    const failed = values.NewIntVar(0)
+    const offline = values.NewFlagVar(false)
+    if !app.Store().Feeds().IsEmpty() {
+        const waiting = fibers.Current()
+        const added2 = added.Clone()
+        const failed2 = failed.Clone()
+        const offline2 = offline.Clone()
+        const id = app.Refresher().OnFinished(fn(a i32, f i32, o bool) void capture($waiting, $added2, $failed2, $offline2) {
+            added2.Set(a)
+            failed2.Set(f)
+            offline2.Set(o)
+            waiting.Resume()
+        })
+        app.Refresher().Refresh(app.Store().Feeds())
+        fibers.Pause()
+        app.Refresher().DisconnectHandler(id)
+    }
+    app.Store().SaveNow()
+    const b = jsondoc.NewBuilder()
+    b.BeginObject()
+    if offline.Get() {
+        b.SetMemberName("offline")
+        b.AddBooleanValue(true)
+    }
+    b.SetMemberName("new_articles")
+    b.AddIntValue(i64.From(added.Get()))
+    b.SetMemberName("failed_feeds")
+    b.AddIntValue(i64.From(failed.Get()))
+    b.SetMemberName("unread")
+    b.AddIntValue(i64.From(app.Store().TotalUnread()))
+    b.EndObject()
+    b.GetRoot()
+}
+
+fn argumentsOf(call sinty.AgentCall) jsondoc.Object {
+    const parsed = jsondoc.FromText(call.Arguments) else { return jsondoc.NewObject() }
+    const found = parsed.GetObject()
+    jsondoc.NewObject() if found.IsNull() else found
+}
+
+fn failureKind(fault values.Fault) sinty.IntentFailure {
+    if fault.Matches("GLib.IOError.NOT_FOUND") return .NotFound
+    if fault.Matches("GLib.IOError.INVALID_ARGUMENT") return .InvalidArgument
+    .Failed
+}
+
+fn answerIntent(call sinty.AgentCall, outcome Result<jsondoc.Node, values.Fault>) void {
+    match outcome {
+        Ok(found): sinty.ReplyIntent(call, jsondoc.ToString(found, false))
+        Err(fault): sinty.FailIntent(call, failureKind(fault), fault.Message)
+    }
+}
+
+fn listFeeds(app NewsApp) jsondoc.Node {
+    app.Store().UpdateCounts()
+    const b = jsondoc.NewBuilder()
+    b.BeginArray()
+    for f in app.Store().Feeds().Items() {
+        b.BeginObject()
+        b.SetMemberName("id")
+        b.AddStringValue(f.IdValue())
+        b.SetMemberName("title")
+        b.AddStringValue(f.DisplayTitle())
+        if f.Folder() != "" {
+            b.SetMemberName("folder")
+            b.AddStringValue(f.Folder())
+        }
+        b.SetMemberName("unread")
+        b.AddIntValue(i64.From(f.Unread()))
+        b.SetMemberName("address")
+        b.AddStringValue(f.Url())
+        if f.Error() != "" {
+            b.SetMemberName("error")
+            b.AddStringValue(f.Error())
+        }
+        b.EndObject()
+    }
+    b.EndArray()
+    b.GetRoot()
+}
+
+fn argumentFlag(args jsondoc.Object, key String) bool { args.HasMember(key) && args.GetBooleanMember(key) }
+
+fn headlineLimit(args jsondoc.Object) i32 {
+    if !args.HasMember("limit") return 15
+    const wanted = args.GetIntMember("limit")
+    if wanted < 1 return 1
+    if wanted > 100 return 100
+    values.IntOfI64(wanted)
+}
+
+fn listHeadlines(app NewsApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+    var feedId = ""
+    if argumentText(args, "feed") != "" {
+        const feed = findFeed(app, argumentText(args, "feed")) else fault { return .Err(fault) }
+        feedId = feed.IdValue()
+    }
+    const unread = argumentFlag(args, "unread")
+    const starred = argumentFlag(args, "starred")
+    const q = platform.CaseFold(argumentText(args, "query"))
+    const limit = headlineLimit(args)
+    const list = cells.Handles<Article>()
+    for a in app.Store().Articles().Values().Items() {
+        if feedId != "" && a.FeedId() != feedId continue
+        if unread && !a.Unread() continue
+        if starred && !a.Starred() continue
+        if a.Muted() != "" continue
+        if q != "" && !strings.Contains(platform.CaseFold(a.Title()), q) && !strings.Contains(platform.CaseFold(a.Content()), q) continue
+        list.Add(a.Clone())
+    }
+    list.Sort(fn(x Article, y Article) i32 { -1 if x.Published() > y.Published() else (1 if x.Published() < y.Published() else 0) })
+    const b = jsondoc.NewBuilder()
+    b.BeginObject()
+    b.SetMemberName("matches")
+    b.AddIntValue(i64.From(list.Size()))
+    b.SetMemberName("articles")
+    b.BeginArray()
+    var n = 0
+    for a in list.Items() {
+        if n == limit break
+        n += 1
+        writeHeadline(b, app, a)
+    }
+    b.EndArray()
+    b.EndObject()
+    .Ok(b.GetRoot())
+}
+
+fn readArticle(app NewsApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+    const a = findArticle(app, argumentText(args, "id")) else fault { return .Err(fault) }
+    if !args.HasMember("mark_read") || args.GetBooleanMember("mark_read") {
+        app.Store().SetUnread(a, false)
+        app.Store().SaveSoon()
+    }
+    const b = jsondoc.NewBuilder()
+    b.BeginObject()
+    b.SetMemberName("title")
+    b.AddStringValue(a.Title())
+    b.SetMemberName("source")
+    b.AddStringValue(sourceName(app, a))
+    if a.Author() != "" {
+        b.SetMemberName("author")
+        b.AddStringValue(a.Author())
+    }
+    if a.Link() != "" {
+        b.SetMemberName("link")
+        b.AddStringValue(a.Link())
+    }
+    b.SetMemberName("text")
+    b.AddStringValue(clipText(plainArticle(a), 15000))
+    b.EndObject()
+    .Ok(b.GetRoot())
+}
+
+fn markTargets(app NewsApp, args jsondoc.Object) Result<cells.List<Article>, values.Fault> {
+    const targets = cells.Handles<Article>()
+    if args.HasMember("ids") {
+        for n in args.GetArrayMember("ids").GetElements().Items() {
+            const a = findArticle(app, n.Text()) else fault { return .Err(fault) }
+            targets.Add($a)
+        }
+    }
+    if argumentText(args, "all_in_feed") != "" {
+        const f = findFeed(app, argumentText(args, "all_in_feed")) else fault { return .Err(fault) }
+        for a in app.Store().Articles().Values().Items() {
+            if a.FeedId() == f.IdValue() { targets.Add(a.Clone()) }
+        }
+    }
+    if targets.Size() == 0 return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "give ids or all_in_feed"))
+    if !args.HasMember("read") && !args.HasMember("starred") return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "give read or starred"))
+    .Ok(targets)
+}
+
+fn markArticles(app NewsApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+    const targets = markTargets(app, args) else fault { return .Err(fault) }
+    const changed = cells.Texts()
+    for a in targets.Items() {
+        var c = false
+        if args.HasMember("read") && a.Unread() == args.GetBooleanMember("read") {
+            app.Store().SetUnread(a, !args.GetBooleanMember("read"))
+            c = true
+        }
+        if args.HasMember("starred") && a.Starred() != args.GetBooleanMember("starred") {
+            app.Store().SetStarred(a, args.GetBooleanMember("starred"))
+            c = true
+        }
+        if c { changed.Add(a.Key()) }
+    }
+    app.Store().SaveNow()
+    const named = changed.Clone() if changed.Size() <= 20 else changed.Slice(0, 20)
+    const b = jsondoc.NewBuilder()
+    b.BeginObject()
+    b.SetMemberName("changed")
+    b.AddIntValue(i64.From(changed.Size()))
+    b.SetMemberName("unread_total")
+    b.AddIntValue(i64.From(app.Store().TotalUnread()))
+    b.SetMemberName("undo")
+    b.AddStringValue("news_mark with the opposite values for ids " + cells.Join(",", named))
+    b.EndObject()
+    .Ok(b.GetRoot())
+}
+
+fn unsubscribeFeed(app NewsApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+    const f = findFeed(app, argumentText(args, "feed")) else fault { return .Err(fault) }
+    const title = f.DisplayTitle()
+    const url = f.Url()
+    app.Store().RemoveFeed(f)
+    app.Store().SaveNow()
+    const check = NewStore(app.Store().Dir())
+    const loaded = check.Load() else fault { return .Err(fault) }
+    discard loaded
+    if !check.FeedByUrl(url).IsNull() return .Err(values.NewFault("GLib.IOError.FAILED", title + " is still followed"))
+    const b = jsondoc.NewBuilder()
+    b.BeginObject()
+    b.SetMemberName("unfollowed")
+    b.AddStringValue(title)
+    b.SetMemberName("address")
+    b.AddStringValue(url)
+    b.EndObject()
+    .Ok(b.GetRoot())
+}
+
+/// Answers a call from work that can pause, with the application kept alive meanwhile.
+fn answerLater(app NewsApp, call sinty.AgentCall, $work fn(NewsApp, jsondoc.Object) Result<jsondoc.Node, values.Fault>) void {
+    const kept = sinty.KeepAgentCall(call)
+    const owner = app.Clone()
+    app.Host().Hold()
+    fibers.Start(fn() void capture($kept, $owner, $work) {
+        answerIntent(kept, work(owner, argumentsOf(kept)))
+        owner.Host().Release()
+    })
+}
+
+/// Adds what the system agent can do with News.
+fn NewsIntentsInstall(app NewsApp) void {
+    const host = app.Host()
+    const feeds = app.Clone()
+    host.AddIntent("news_feeds", "The news feeds the person follows, by folder, with unread counts.",
+        "{\"type\":\"object\",\"properties\":{}}", .Read, fn(call sinty.AgentCall) void capture($feeds) { answerIntent(call, .Ok(listFeeds(feeds))) })
+    const headlines = app.Clone()
+    host.AddIntent("news_headlines", "Recent articles, newest first, from every feed or one feed, optionally only unread or starred or matching words.",
+        "{\"type\":\"object\",\"properties\":{\"feed\":{\"type\":\"string\"},\"unread\":{\"type\":\"boolean\"},\"starred\":{\"type\":\"boolean\"},\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}}}",
+        .Read, fn(call sinty.AgentCall) void capture($headlines) { answerIntent(call, listHeadlines(headlines, argumentsOf(call))) })
+    const reading = app.Clone()
+    host.AddIntent("news_read", "The text of an article as the feed delivered it. It is marked read unless mark_read is false.",
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"mark_read\":{\"type\":\"boolean\"}},\"required\":[\"id\"]}",
+        .Read, fn(call sinty.AgentCall) void capture($reading) { answerIntent(call, readArticle(reading, argumentsOf(call))) })
+    const marking = app.Clone()
+    host.AddIntent("news_mark", "Mark articles read or unread, and star or unstar them. all_in_feed marks every article of that feed.",
+        "{\"type\":\"object\",\"properties\":{\"ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"all_in_feed\":{\"type\":\"string\"},\"read\":{\"type\":\"boolean\"},\"starred\":{\"type\":\"boolean\"}}}",
+        .Undoable, fn(call sinty.AgentCall) void capture($marking) { answerIntent(call, markArticles(marking, argumentsOf(call))) })
+    const following = app.Clone()
+    host.AddIntent("news_subscribe", "Follow a site or feed by its address; if the site offers several feeds they come back to choose from.",
+        "{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"folder\":{\"type\":\"string\"}},\"required\":[\"address\"]}",
+        .Undoable, fn(call sinty.AgentCall) void capture($following) { answerLater(following, call, subscribeFeed) })
+    const leaving = app.Clone()
+    host.AddIntent("news_unsubscribe", "Stop following a feed; its articles, starred ones included, are removed.",
+        "{\"type\":\"object\",\"properties\":{\"feed\":{\"type\":\"string\"}},\"required\":[\"feed\"]}",
+        .Irreversible, fn(call sinty.AgentCall) void capture($leaving) { answerIntent(call, unsubscribeFeed(leaving, argumentsOf(call))) })
+    const fetching = app.Clone()
+    host.AddIntent("news_refresh", "Fetch new articles from every feed now.",
+        "{\"type\":\"object\",\"properties\":{}}", .Read, fn(call sinty.AgentCall) void capture($fetching) {
+            answerLater(fetching, call, fn(owner NewsApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+                discard args
+                .Ok(refreshFeeds(owner))
+            })
+        })
+}

@@ -1,4 +1,4 @@
-project('singularity-news', ['vala', 'c'],
+project('singularity-news', 'c',
   version: '0.1.0',
   meson_version: '>= 0.59.0'
 )
@@ -7,51 +7,106 @@ i18n = import('i18n')
 add_project_arguments('-DGETTEXT_PACKAGE="singularity-news"', language: 'c')
 subdir('po')
 
-gtk_dep  = dependency('sit-1')
-gee_dep  = dependency('gee-0.8')
-soup_dep = dependency('libsoup-3.0')
-json_dep = dependency('json-glib-1.0')
-xml_dep  = dependency('libxml-2.0')
+if get_option('legacy_vala')
+  add_languages('vala', native: false)
 
-libsingularity_dep = dependency('singularity-1.0',
-  fallback: ['libsingularity', 'libsingularity_dep']
-)
+  gtk_dep  = dependency('sit-1')
+  gee_dep  = dependency('gee-0.8')
+  soup_dep = dependency('libsoup-3.0')
+  json_dep = dependency('json-glib-1.0')
+  xml_dep  = dependency('libxml-2.0')
 
-if not meson.is_subproject() and libsingularity_dep.type_name() == 'internal'
-  libsingularity_vapi_dir = join_paths(meson.project_build_root(), 'subprojects', 'libsingularity')
-  add_project_arguments(['--vapidir=' + libsingularity_vapi_dir], language: 'vala')
+  libsingularity_dep = dependency('singularity-1.0',
+    fallback: ['libsingularity', 'libsingularity_dep']
+  )
+
+  if not meson.is_subproject() and libsingularity_dep.type_name() == 'internal'
+    libsingularity_vapi_dir = join_paths(meson.project_build_root(), 'subprojects', 'libsingularity')
+    add_project_arguments(['--vapidir=' + libsingularity_vapi_dir], language: 'vala')
+  endif
+
+  gnome = import('gnome')
+  resources = gnome.compile_resources(
+    'singularity-news-resources',
+    'resources/dev.sinty.news.gresource.xml',
+    source_dir: meson.current_source_dir() / 'data' / 'icons',
+  )
+
+  core_sources = files('legacy/src/feed.vala', 'legacy/src/html.vala', 'legacy/src/discovery.vala', 'legacy/src/opml.vala', 'legacy/src/store.vala', 'legacy/src/fetcher.vala', 'legacy/src/extract.vala', 'legacy/src/mute.vala', 'legacy/src/saved.vala')
+
+  executable('singularity-news',
+    core_sources + files('legacy/src/images.vala', 'legacy/src/article_view.vala', 'legacy/src/rows.vala', 'legacy/src/dialogs.vala', 'legacy/src/window.vala', 'legacy/src/search.vala', 'legacy/src/agent_intents.vala', 'legacy/src/app.vala') + [resources],
+    dependencies: [gtk_dep, gee_dep, soup_dep, json_dep, xml_dep, libsingularity_dep],
+    install: true
+  )
+
+  shared_module('singularity-news-widget',
+    files('legacy/widget/headlines_widget.vala'),
+    dependencies: [gtk_dep, gee_dep, json_dep, libsingularity_dep],
+    install: true,
+    install_dir: get_option('libdir') / 'singularity' / 'widgets'
+  )
+  news_test = executable('news-test',
+    core_sources + files('legacy/tests/news_test.vala'),
+    dependencies: [gee_dep, soup_dep, json_dep, xml_dep, dependency('gio-2.0')],
+  )
+  test('news', news_test, env: ['NEWS_FIXTURES=' + meson.current_source_dir() / 'news' / 'tests' / 'fixtures'])
+else
+  foundation_binary = get_option('foundation_binary')
+  foundation_widget = get_option('foundation_widget')
+
+  if foundation_binary == '' or foundation_widget == ''
+    foundationc = find_program('foundationc')
+  endif
+
+  if foundation_binary == ''
+    custom_target('singularity-news',
+      output: 'singularity-news',
+      command: [foundationc, 'build', meson.current_source_dir() / 'singularity-news', '-o', '@OUTPUT@'],
+      build_always_stale: true,
+      build_by_default: true,
+      install: true,
+      install_dir: get_option('bindir')
+    )
+  else
+    install_data(foundation_binary,
+      rename: 'singularity-news',
+      install_mode: 'rwxr-xr-x',
+      install_dir: get_option('bindir')
+    )
+  endif
+
+  widget_dir = get_option('libdir') / 'singularity' / 'widgets'
+  if foundation_widget == ''
+    widget_bundle = custom_target('widget-bundle',
+      output: 'widget-bundle',
+      command: [foundationc, 'build-library', meson.current_source_dir() / 'widget', '--kind', 'shared', '-o', '@OUTPUT@'],
+      build_always_stale: true
+    )
+    custom_target('widget-module',
+      input: widget_bundle,
+      output: 'libsingularity-news-widget.so',
+      command: ['cp', '@INPUT@' / 'lib' / 'libsingularity_news_widget.so', '@OUTPUT@'],
+      build_by_default: true,
+      install: true,
+      install_dir: widget_dir
+    )
+  else
+    install_data(foundation_widget,
+      rename: 'libsingularity-news-widget.so',
+      install_mode: 'rwxr-xr-x',
+      install_dir: widget_dir
+    )
+  endif
+
+  install_data('data/icons/symbolic/news-feed-symbolic.svg', 'data/icons/symbolic/news-mark-read-symbolic.svg',
+    install_dir: get_option('datadir') / 'singularity-news' / 'icons' / 'hicolor' / 'scalable' / 'actions'
+  )
 endif
 
-gnome = import('gnome')
-resources = gnome.compile_resources(
-  'singularity-news-resources',
-  'resources/dev.sinty.news.gresource.xml',
-  source_dir: meson.current_source_dir() / 'data' / 'icons',
-)
-
-core_sources = files('src/feed.vala', 'src/html.vala', 'src/discovery.vala', 'src/opml.vala', 'src/store.vala', 'src/fetcher.vala', 'src/extract.vala', 'src/mute.vala', 'src/saved.vala')
-
-executable('singularity-news',
-  core_sources + files('src/images.vala', 'src/article_view.vala', 'src/rows.vala', 'src/dialogs.vala', 'src/window.vala', 'src/search.vala', 'src/agent_intents.vala', 'src/app.vala') + [resources],
-  dependencies: [gtk_dep, gee_dep, soup_dep, json_dep, xml_dep, libsingularity_dep],
-  install: true
-)
-
-shared_module('singularity-news-widget',
-  files('widget/headlines_widget.vala'),
-  dependencies: [gtk_dep, gee_dep, json_dep, libsingularity_dep],
-  install: true,
-  install_dir: get_option('libdir') / 'singularity' / 'widgets'
-)
 install_data('widget/dev.sinty.news.headlines.widget',
   install_dir: get_option('datadir') / 'singularity' / 'widgets'
 )
-
-news_test = executable('news-test',
-  core_sources + files('tests/news_test.vala'),
-  dependencies: [gee_dep, soup_dep, json_dep, xml_dep, dependency('gio-2.0')],
-)
-test('news', news_test, env: ['NEWS_FIXTURES=' + meson.current_source_dir() / 'tests' / 'fixtures'])
 
 install_data('data/dev.sinty.news.desktop',
   install_dir: get_option('datadir') / 'applications'

@@ -1,0 +1,742 @@
+package news
+
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.values
+import sinty.xmldoc
+import std.format
+import std.text as strings
+
+enum BlockKind {
+    Paragraph
+    Heading
+    Preformatted
+    Image
+    Rule
+    Caption
+}
+
+methods BlockKind {
+    fn Value(self) i32 {
+        match self {
+            Paragraph: 0
+            Heading: 1
+            Preformatted: 2
+            Image: 3
+            Rule: 4
+            Caption: 5
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn BlockKindOf(value i32) BlockKind {
+    if value == 1 return BlockKind.Heading
+    if value == 2 return BlockKind.Preformatted
+    if value == 3 return BlockKind.Image
+    if value == 4 return BlockKind.Rule
+    if value == 5 return BlockKind.Caption
+    BlockKind.Paragraph
+}
+
+struct runData {
+    text String
+    style i32
+    href String
+}
+
+struct Run implements cells.Handle<Run> {
+    cell cells.Cell<runData>
+
+    fn Clone(self) Run { Run { cell = self.cell.Clone() } }
+
+    fn Same(self, other Run) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Text(self) String { cells.Read(self.cell, fn(data runData) String { strings.Copy(data.text) }) }
+
+    fn SetText(self, value String) void { self.cell.Edit(fn(&data runData) void capture(value) { data.text = strings.Copy(value) }) }
+
+    fn Style(self) i32 { cells.Read(self.cell, fn(data runData) i32 { data.style }) }
+
+    fn SetStyle(self, value i32) void { self.cell.Edit(fn(&data runData) void capture(value) { data.style = value }) }
+
+    fn Href(self) String { cells.Read(self.cell, fn(data runData) String { strings.Copy(data.href) }) }
+
+    fn SetHref(self, value String) void { self.cell.Edit(fn(&data runData) void capture(value) { data.href = strings.Copy(value) }) }
+}
+
+fn NoRun() Run { Run { cell = cells.NullCell<runData>() } }
+
+fn runFields() runData {
+
+    runData {
+        text = ""
+        style = 0
+        href = ""
+    }
+}
+
+fn freshRun() Run {
+
+    Run { cell = cells.NewCell(runFields()) }
+}
+
+fn NewRun(text String, style i32, href String) Run {
+    const made = freshRun()
+    made.SetText(strings.Copy(text))
+    made.SetStyle(style)
+    made.SetHref(strings.Copy(href))
+    made
+}
+
+struct blockData {
+    kind BlockKind
+    level i32
+    quote i32
+    indent i32
+    marker String
+    src String
+    alt String
+    runs cells.List<Run>
+}
+
+struct Block implements cells.Handle<Block> {
+    cell cells.Cell<blockData>
+
+    fn Clone(self) Block { Block { cell = self.cell.Clone() } }
+
+    fn Same(self, other Block) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Kind(self) BlockKind { cells.Read(self.cell, fn(data blockData) BlockKind { data.kind }) }
+
+    fn SetKind(self, value BlockKind) void { self.cell.Edit(fn(&data blockData) void capture(value) { data.kind = value }) }
+
+    fn Level(self) i32 { cells.Read(self.cell, fn(data blockData) i32 { data.level }) }
+
+    fn SetLevel(self, value i32) void { self.cell.Edit(fn(&data blockData) void capture(value) { data.level = value }) }
+
+    fn Quote(self) i32 { cells.Read(self.cell, fn(data blockData) i32 { data.quote }) }
+
+    fn SetQuote(self, value i32) void { self.cell.Edit(fn(&data blockData) void capture(value) { data.quote = value }) }
+
+    fn Indent(self) i32 { cells.Read(self.cell, fn(data blockData) i32 { data.indent }) }
+
+    fn SetIndent(self, value i32) void { self.cell.Edit(fn(&data blockData) void capture(value) { data.indent = value }) }
+
+    fn Marker(self) String { cells.Read(self.cell, fn(data blockData) String { strings.Copy(data.marker) }) }
+
+    fn SetMarker(self, value String) void { self.cell.Edit(fn(&data blockData) void capture(value) { data.marker = strings.Copy(value) }) }
+
+    fn Src(self) String { cells.Read(self.cell, fn(data blockData) String { strings.Copy(data.src) }) }
+
+    fn SetSrc(self, value String) void { self.cell.Edit(fn(&data blockData) void capture(value) { data.src = strings.Copy(value) }) }
+
+    fn Alt(self) String { cells.Read(self.cell, fn(data blockData) String { strings.Copy(data.alt) }) }
+
+    fn SetAlt(self, value String) void { self.cell.Edit(fn(&data blockData) void capture(value) { data.alt = strings.Copy(value) }) }
+
+    fn Runs(self) cells.List<Run> { cells.Read(self.cell, fn(data blockData) cells.List<Run> { data.runs.Clone() }) }
+
+    fn SetRuns(self, value cells.List<Run>) void { self.cell.Edit(fn(&data blockData) void capture(value) { data.runs = value.Clone() }) }
+
+    fn Text(self) String {
+        const sb = cells.NewWriter()
+        for r in self.Runs().Items() {
+            sb.Append(r.Text())
+        }
+        return sb.Text()
+    }
+
+    fn ToMarkup(self) String {
+        const sb = cells.NewWriter()
+        for r in self.Runs().Items() {
+            var t = cells.EscapeMarkup(r.Text())
+            if (r.Style() & 16) != 0 {
+                t = "<tt>" + t + "</tt>"
+            }
+            if (r.Style() & 1) != 0 {
+                t = "<b>" + t + "</b>"
+            }
+            if (r.Style() & 2) != 0 {
+                t = "<i>" + t + "</i>"
+            }
+            if (r.Style() & 4) != 0 {
+                t = "<u>" + t + "</u>"
+            }
+            if (r.Style() & 8) != 0 {
+                t = "<s>" + t + "</s>"
+            }
+            if (r.Style() & 32) != 0 {
+                t = "<sup>" + t + "</sup>"
+            }
+            if (r.Style() & 64) != 0 {
+                t = "<sub>" + t + "</sub>"
+            }
+            if (r.Style() & 128) != 0 {
+                t = "<small>" + t + "</small>"
+            }
+            if r.Href() != "" {
+                t = "<a href=\"" + cells.EscapeMarkup(r.Href()) + "\">" + t + "</a>"
+            }
+            sb.Append(t)
+        }
+        return sb.Text()
+    }
+}
+
+fn NoBlock() Block { Block { cell = cells.NullCell<blockData>() } }
+
+fn blockFields() blockData {
+
+    blockData {
+        kind = BlockKind.Paragraph
+        level = 0
+        quote = 0
+        indent = 0
+        marker = ""
+        src = ""
+        alt = ""
+        runs = cells.Handles<Run>()
+    }
+}
+
+fn freshBlock() Block {
+
+    Block { cell = cells.NewCell(blockFields()) }
+}
+
+fn NewBlock() Block {
+    const made = freshBlock()
+    made
+}
+
+struct builderData {
+    blocks cells.List<Block>
+    baseUrl String
+    quote i32
+    listDepth i32
+    pendingMarker String
+    counters cells.List<i32>
+    ordered cells.List<bool>
+    current Block
+    spacePending bool
+    caption bool
+}
+
+struct Builder implements cells.Handle<Builder> {
+    cell cells.Cell<builderData>
+
+    fn Clone(self) Builder { Builder { cell = self.cell.Clone() } }
+
+    fn Same(self, other Builder) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Blocks(self) cells.List<Block> { cells.Read(self.cell, fn(data builderData) cells.List<Block> { data.blocks.Clone() }) }
+
+    fn SetBlocks(self, value cells.List<Block>) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.blocks = value.Clone() }) }
+
+    fn BaseUrl(self) String { cells.Read(self.cell, fn(data builderData) String { strings.Copy(data.baseUrl) }) }
+
+    fn SetBaseUrl(self, value String) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.baseUrl = strings.Copy(value) }) }
+
+    fn Quote(self) i32 { cells.Read(self.cell, fn(data builderData) i32 { data.quote }) }
+
+    fn SetQuote(self, value i32) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.quote = value }) }
+
+    fn ListDepth(self) i32 { cells.Read(self.cell, fn(data builderData) i32 { data.listDepth }) }
+
+    fn SetListDepth(self, value i32) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.listDepth = value }) }
+
+    fn PendingMarker(self) String { cells.Read(self.cell, fn(data builderData) String { strings.Copy(data.pendingMarker) }) }
+
+    fn SetPendingMarker(self, value String) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.pendingMarker = strings.Copy(value) }) }
+
+    fn Counters(self) cells.List<i32> { cells.Read(self.cell, fn(data builderData) cells.List<i32> { data.counters.Clone() }) }
+
+    fn SetCounters(self, value cells.List<i32>) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.counters = value.Clone() }) }
+
+    fn Ordered(self) cells.List<bool> { cells.Read(self.cell, fn(data builderData) cells.List<bool> { data.ordered.Clone() }) }
+
+    fn SetOrdered(self, value cells.List<bool>) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.ordered = value.Clone() }) }
+
+    fn Current(self) Block { cells.Read(self.cell, fn(data builderData) Block { data.current.Clone() }) }
+
+    fn SetCurrent(self, value Block) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.current = value.Clone() }) }
+
+    fn SpacePending(self) bool { cells.Read(self.cell, fn(data builderData) bool { data.spacePending }) }
+
+    fn SetSpacePending(self, value bool) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.spacePending = value }) }
+
+    fn Caption(self) bool { cells.Read(self.cell, fn(data builderData) bool { data.caption }) }
+
+    fn SetCaption(self, value bool) void { self.cell.Edit(fn(&data builderData) void capture(value) { data.caption = value }) }
+
+    fn Open(self) Block {
+        if self.Current().IsNull() {
+            self.SetCurrent(NewBlock())
+            self.Current().SetQuote(self.Quote())
+            self.Current().SetIndent(self.ListDepth())
+            self.Current().SetMarker(self.PendingMarker())
+            self.SetPendingMarker("")
+            if self.Caption() {
+                self.Current().SetKind(BlockKind.Caption)
+            }
+        }
+        return self.Current()
+    }
+
+    fn Flush(self) void {
+        if self.Current().IsNull() return
+        const b = self.Current()
+        self.SetCurrent(NoBlock())
+        self.SetSpacePending(false)
+        while b.Runs().Size() > 0 {
+            const last = b.Runs().At(b.Runs().Size() - 1)
+            last.SetText(cells.Chomp(last.Text()))
+            if last.Text() != "" break
+            discard b.Runs().RemoveAt(b.Runs().Size() - 1)
+        }
+        if b.Runs().Size() == 0 && b.Kind() != BlockKind.Rule && b.Kind() != BlockKind.Image {
+            if b.Marker() != "" {
+                self.SetPendingMarker(b.Marker())
+            }
+            return
+        }
+        self.Blocks().Add(b.Clone())
+    }
+
+    fn AddBlock(self, b Block) void {
+        self.Flush()
+        b.SetQuote(self.Quote())
+        b.SetIndent(self.ListDepth())
+        if b.Kind() != BlockKind.Image && b.Kind() != BlockKind.Rule {
+            b.SetMarker(self.PendingMarker())
+            self.SetPendingMarker("")
+        }
+        self.Blocks().Add(b.Clone())
+    }
+
+    fn Text(self, raw String, style i32, href String) void {
+        const sb = cells.NewWriter()
+        const hadContent = !self.Current().IsNull() && self.Current().Runs().Size() > 0 && !strings.EndsWith(self.Current().Runs().At(self.Current().Runs().Size() - 1).Text(), "\n")
+        var c u32 = 0
+        var i = 0
+        while cells.NextChar(raw, &i, &c) {
+            if IsSpace(c) {
+                self.SetSpacePending(true)
+                continue
+            }
+            if self.SpacePending() && sb.Len() > 0 {
+                sb.AppendChar(32)
+            } else {
+                if self.SpacePending() && hadContent {
+                    const held = self.Current().Runs().At(self.Current().Runs().Size() - 1)
+                    held.SetText(held.Text() + " ")
+                }
+            }
+            self.SetSpacePending(false)
+            sb.AppendChar(c)
+        }
+        if sb.Len() == 0 return
+        self.Append(sb.Text(), style, href)
+    }
+
+    fn Append(self, t String, style i32, href String) void {
+        const b = self.Open()
+        if b.Runs().Size() > 0 {
+            const last = b.Runs().At(b.Runs().Size() - 1)
+            if last.Style() == style && last.Href() == href {
+                last.SetText(last.Text() + t)
+                return
+            }
+        }
+        b.Runs().Add(NewRun(t, style, href))
+    }
+
+    fn LineBreak(self) void {
+        const b = self.Open()
+        if b.Runs().Size() == 0 return
+        self.Append("\n", b.Runs().At(b.Runs().Size() - 1).Style(), "")
+        self.SetSpacePending(false)
+    }
+}
+
+fn NoBuilder() Builder { Builder { cell = cells.NullCell<builderData>() } }
+
+fn builderFields() builderData {
+
+    builderData {
+        blocks = cells.Handles<Block>()
+        baseUrl = ""
+        quote = 0
+        listDepth = 0
+        pendingMarker = ""
+        counters = cells.Ints()
+        ordered = cells.Flags()
+        current = NoBlock()
+        spacePending = false
+        caption = false
+    }
+}
+
+fn freshBuilder() Builder {
+
+    Builder { cell = cells.NewCell(builderFields()) }
+}
+
+fn NewBuilder(baseUrl String) Builder {
+    const made = freshBuilder()
+    made.SetBaseUrl(strings.Copy(baseUrl))
+    made
+}
+
+@threadlocal
+var droppedKept cells.List<String> = cells.TextsOf(["script", "style", "noscript", "template", "head", "title", "form", "input", "button", "select", "textarea", "object", "embed", "svg", "math", "canvas", "link", "meta", "map", "dialog", "nav"])
+
+fn Dropped() cells.List<String> { droppedKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var blocksKept cells.List<String> = cells.TextsOf(["p", "div", "section", "article", "header", "footer", "main", "aside", "figure", "address", "center", "details", "summary", "dl", "dt", "dd", "ul", "ol", "li", "table", "tbody", "thead", "tfoot", "tr", "caption", "body", "html"])
+
+fn Blocks() cells.List<String> { blocksKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn Contains(list cells.List<String>, name String) bool {
+    for s in list.Items() {
+        if s == name return true
+    }
+    return false
+}
+
+fn SafeUrl(url String) bool {
+    const l = values.Down(url)
+    return strings.StartsWith(l, "http://") || strings.StartsWith(l, "https://") || strings.StartsWith(l, "mailto:")
+}
+
+fn IsSpace(c u32) bool {
+    return c == 32 || c == 9 || c == 10 || c == 13 || c == 12
+}
+
+fn ParseDoc(html String) xmldoc.Document {
+    if cells.Strip(html) == "" return xmldoc.NoDocument()
+    return xmldoc.ParseHtml(html, ((1 | 32) | 64) | 2048)
+}
+
+fn Attr(n xmldoc.Node, name String) String {
+    const v = n.Prop(name)
+    return cells.Strip(cells.OrEmpty(v)) if !v.IsNone() else ""
+}
+
+fn ImageSrc(n xmldoc.Node, baseUrl String) String {
+    var src = Attr(n, "src")
+    if src == "" || strings.StartsWith(src, "data:") {
+        var lazy = Attr(n, "data-src")
+        if lazy == "" {
+            lazy = Attr(n, "data-original")
+        }
+        if lazy != "" {
+            src = strings.Copy(lazy)
+        }
+    }
+    if src == "" return ""
+    const abs = Resolve(baseUrl, src)
+    const l = values.Down(abs)
+    if !strings.StartsWith(l, "http://") && !strings.StartsWith(l, "https://") return ""
+    const w = Attr(n, "width")
+    const h = Attr(n, "height")
+    if w != "" && numeric.ParseInt(w) <= 2 && cells.IsDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(w, 0)))) || h != "" && numeric.ParseInt(h) <= 2 && cells.IsDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(h, 0)))) return ""
+    return abs
+}
+
+fn HtmlTextWalk(b Builder, n xmldoc.Node, style i32, href String) void {
+    var c = n.Children()
+    while !c.IsNull() {
+        if c.Kind() == xmldoc.TextNode() || c.Kind() == xmldoc.CDataNode() {
+            b.Text(cells.Or(c.Text(), ""), style, href)
+            c = c.Next()
+            continue
+        }
+        if c.Kind() != xmldoc.ElementNode() {
+            c = c.Next()
+            continue
+        }
+        const name = values.Down(c.Name())
+        if Contains(Dropped(), name) {
+            c = c.Next()
+            continue
+        }
+        if name == "br" {
+            b.LineBreak()
+            c = c.Next()
+            continue
+        }
+        if name == "hr" {
+            const rule = NewBlock()
+            rule.SetKind(BlockKind.Rule)
+            b.AddBlock(rule)
+            c = c.Next()
+            continue
+        }
+        if name == "img" {
+            const src = ImageSrc(c, b.BaseUrl())
+            if src == "" {
+                c = c.Next()
+                continue
+            }
+            const img = NewBlock()
+            img.SetKind(BlockKind.Image)
+            img.SetSrc(strings.Copy(src))
+            img.SetAlt(Attr(c, "alt"))
+            img.Runs().Add(NewRun(img.Alt(), 0, href))
+            b.AddBlock(img)
+            c = c.Next()
+            continue
+        }
+        if name == "iframe" || name == "video" || name == "audio" {
+            var media = Resolve(b.BaseUrl(), Attr(c, "src"))
+            if media == "" {
+                var s = c.Children()
+                while !s.IsNull() && media == "" {
+                    if s.Kind() == xmldoc.ElementNode() && values.Down(s.Name()) == "source" {
+                        media = Resolve(b.BaseUrl(), Attr(s, "src"))
+                    }
+                    s = s.Next()
+                }
+            }
+            if media != "" && SafeUrl(media) && !strings.StartsWith(values.Down(media), "mailto:") {
+                b.Flush()
+                b.Append(i18n.Tr("Play audio") if name == "audio" else (i18n.Tr("Play video") if name == "video" else i18n.Tr("Open embedded content")), 0, media)
+                b.Flush()
+            }
+            c = c.Next()
+            continue
+        }
+        if name == "pre" {
+            const pre = NewBlock()
+            pre.SetKind(BlockKind.Preformatted)
+            var code = c.Content()
+            if strings.StartsWith(code, "\n") {
+                code = cells.Substring(code, 1, -1)
+            }
+            code = cells.Chomp(code)
+            if code == "" {
+                c = c.Next()
+                continue
+            }
+            pre.Runs().Add(NewRun(code, 16, ""))
+            b.AddBlock(pre)
+            c = c.Next()
+            continue
+        }
+        if name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6" {
+            b.Flush()
+            const h = b.Open()
+            h.SetKind(BlockKind.Heading)
+            h.SetLevel(numeric.ParseInt(cells.Substring(name, 1, -1)))
+            HtmlTextWalk(b, c, style | 1, href)
+            b.Flush()
+            c = c.Next()
+            continue
+        }
+        if name == "blockquote" {
+            b.Flush()
+            b.SetQuote(b.Quote() + 1)
+            HtmlTextWalk(b, c, style, href)
+            b.Flush()
+            b.SetQuote(b.Quote() - 1)
+            c = c.Next()
+            continue
+        }
+        if name == "ul" || name == "ol" {
+            b.Flush()
+            b.SetListDepth(b.ListDepth() + 1)
+            b.Ordered().Add(name == "ol")
+            const start = numeric.ParseInt(Attr(c, "start")) if name == "ol" && Attr(c, "start") != "" else 1
+            b.Counters().Add(start)
+            HtmlTextWalk(b, c, style, href)
+            b.Flush()
+            discard b.Ordered().RemoveAt(b.Ordered().Size() - 1)
+            discard b.Counters().RemoveAt(b.Counters().Size() - 1)
+            b.SetListDepth(b.ListDepth() - 1)
+            b.SetPendingMarker("")
+            c = c.Next()
+            continue
+        }
+        if name == "li" {
+            b.Flush()
+            if b.ListDepth() == 0 {
+                b.SetPendingMarker("•")
+            } else {
+                if b.Ordered().At(b.Ordered().Size() - 1) {
+                    const k = b.Counters().At(b.Counters().Size() - 1)
+                    b.SetPendingMarker(format.I32(k) + ".")
+                    b.Counters().Set(b.Counters().Size() - 1, k + 1)
+                } else {
+                    b.SetPendingMarker("•" if b.ListDepth() % 2 == 1 else "◦")
+                }
+            }
+            HtmlTextWalk(b, c, style, href)
+            b.Flush()
+            c = c.Next()
+            continue
+        }
+        if name == "figcaption" {
+            b.Flush()
+            b.SetCaption(true)
+            HtmlTextWalk(b, c, style, href)
+            b.Flush()
+            b.SetCaption(false)
+            c = c.Next()
+            continue
+        }
+        if name == "td" || name == "th" {
+            if !b.Current().IsNull() && b.Current().Runs().Size() > 0 {
+                b.Append(" | ", 0, "")
+            }
+            b.SetSpacePending(false)
+            HtmlTextWalk(b, c, style | 1 if name == "th" else style, href)
+            c = c.Next()
+            continue
+        }
+        if name == "a" {
+            const target = Attr(c, "href")
+            const link Option<String> = .Some(Resolve(b.BaseUrl(), target)) if target != "" && !strings.StartsWith(target, "#") else .Some("")
+            HtmlTextWalk(b, c, style, cells.OrEmpty(cells.CopyOption(link) if SafeUrl(cells.OrEmpty(link)) else .Some(strings.Copy(href))))
+            c = c.Next()
+            continue
+        }
+        if name == "b" || name == "strong" {
+            HtmlTextWalk(b, c, style | 1, href)
+            c = c.Next()
+            continue
+        }
+        if name == "i" || name == "em" || name == "cite" || name == "var" || name == "dfn" {
+            HtmlTextWalk(b, c, style | 2, href)
+            c = c.Next()
+            continue
+        }
+        if name == "u" || name == "ins" {
+            HtmlTextWalk(b, c, style | 4, href)
+            c = c.Next()
+            continue
+        }
+        if name == "s" || name == "strike" || name == "del" {
+            HtmlTextWalk(b, c, style | 8, href)
+            c = c.Next()
+            continue
+        }
+        if name == "code" || name == "kbd" || name == "samp" || name == "tt" {
+            HtmlTextWalk(b, c, style | 16, href)
+            c = c.Next()
+            continue
+        }
+        if name == "sup" {
+            HtmlTextWalk(b, c, style | 32, href)
+            c = c.Next()
+            continue
+        }
+        if name == "sub" {
+            HtmlTextWalk(b, c, style | 64, href)
+            c = c.Next()
+            continue
+        }
+        if name == "small" {
+            HtmlTextWalk(b, c, style | 128, href)
+            c = c.Next()
+            continue
+        }
+        if Contains(Blocks(), name) {
+            b.Flush()
+            HtmlTextWalk(b, c, style, href)
+            b.Flush()
+        } else {
+            HtmlTextWalk(b, c, style, href)
+        }
+        c = c.Next()
+    }
+}
+
+fn Render(html String, baseUrl String) cells.List<Block> {
+    const b = NewBuilder(baseUrl)
+    const doc = ParseDoc(html)
+    if doc.IsNull() return b.Blocks()
+    const root = doc.Root()
+    if !root.IsNull() {
+        const wrapper = root
+        HtmlTextWalk(b, wrapper.Parent(), 0, "")
+    }
+    b.Flush()
+    return b.Blocks()
+}
+
+fn PlainText(html String) String {
+    if !strings.Contains(html, "<") && !strings.Contains(html, "&") return cells.Strip(html)
+    const sb = cells.NewWriter()
+    for block in Render(html, "").Items() {
+        if block.Kind() == BlockKind.Image || block.Kind() == BlockKind.Rule continue
+        if sb.Len() > 0 {
+            sb.AppendChar(32)
+        }
+        sb.Append(values.Replaced(block.Text(), "\n", " "))
+    }
+    return cells.Strip(sb.Text())
+}
+
+fn Excerpt(html String, maxChars i32) String {
+    const t = PlainText(html)
+    if cells.CharCount(t) <= maxChars return t
+    var cut = cells.Substring(t, 0, cells.CharOffset(t, maxChars))
+    const sp = values.LastIndexOf(cut, " ", 0)
+    if sp > maxChars / 2 {
+        cut = cells.Substring(cut, 0, sp)
+    }
+    return cells.Strip(cut) + "…"
+}
+
+fn FindImage(n xmldoc.Node, baseUrl String) String {
+    var c = n.Children()
+    while !c.IsNull() {
+        if c.Kind() != xmldoc.ElementNode() {
+            c = c.Next()
+            continue
+        }
+        const name = values.Down(c.Name())
+        if Contains(Dropped(), name) {
+            c = c.Next()
+            continue
+        }
+        if name == "img" {
+            const src = ImageSrc(c, baseUrl)
+            if src != "" return src
+            c = c.Next()
+            continue
+        }
+        const inner = FindImage(c, baseUrl)
+        if inner != "" return inner
+        c = c.Next()
+    }
+    return ""
+}
+
+fn FirstImage(html String, baseUrl String) String {
+    if !strings.Contains(html, "<img") && !strings.Contains(html, "<IMG") return ""
+    const doc = ParseDoc(html)
+    if doc.IsNull() return ""
+    var found = ""
+    const root = doc.Root()
+    if !root.IsNull() {
+        found = FindImage(root, baseUrl)
+    }
+    return found
+}

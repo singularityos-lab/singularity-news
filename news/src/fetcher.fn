@@ -1,0 +1,607 @@
+package news
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct refresherFinished {
+    added i32
+    failed i32
+    offline bool
+}
+
+struct fetchResultData {
+    notModified bool
+    body String
+    etag String
+    lastModified String
+    finalUrl String
+    contentType String
+}
+
+struct FetchResult implements cells.Handle<FetchResult> {
+    cell cells.Cell<fetchResultData>
+
+    fn Clone(self) FetchResult { FetchResult { cell = self.cell.Clone() } }
+
+    fn Same(self, other FetchResult) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn NotModified(self) bool { cells.Read(self.cell, fn(data fetchResultData) bool { data.notModified }) }
+
+    fn SetNotModified(self, value bool) void { self.cell.Edit(fn(&data fetchResultData) void capture(value) { data.notModified = value }) }
+
+    fn Body(self) String { cells.Read(self.cell, fn(data fetchResultData) String { strings.Copy(data.body) }) }
+
+    fn SetBody(self, value String) void { self.cell.Edit(fn(&data fetchResultData) void capture(value) { data.body = strings.Copy(value) }) }
+
+    fn Etag(self) String { cells.Read(self.cell, fn(data fetchResultData) String { strings.Copy(data.etag) }) }
+
+    fn SetEtag(self, value String) void { self.cell.Edit(fn(&data fetchResultData) void capture(value) { data.etag = strings.Copy(value) }) }
+
+    fn LastModified(self) String { cells.Read(self.cell, fn(data fetchResultData) String { strings.Copy(data.lastModified) }) }
+
+    fn SetLastModified(self, value String) void { self.cell.Edit(fn(&data fetchResultData) void capture(value) { data.lastModified = strings.Copy(value) }) }
+
+    fn FinalUrl(self) String { cells.Read(self.cell, fn(data fetchResultData) String { strings.Copy(data.finalUrl) }) }
+
+    fn SetFinalUrl(self, value String) void { self.cell.Edit(fn(&data fetchResultData) void capture(value) { data.finalUrl = strings.Copy(value) }) }
+
+    fn ContentType(self) String { cells.Read(self.cell, fn(data fetchResultData) String { strings.Copy(data.contentType) }) }
+
+    fn SetContentType(self, value String) void { self.cell.Edit(fn(&data fetchResultData) void capture(value) { data.contentType = strings.Copy(value) }) }
+}
+
+fn NoFetchResult() FetchResult { FetchResult { cell = cells.NullCell<fetchResultData>() } }
+
+fn fetchResultFields() fetchResultData {
+
+    fetchResultData {
+        notModified = false
+        body = ""
+        etag = ""
+        lastModified = ""
+        finalUrl = ""
+        contentType = ""
+    }
+}
+
+fn freshFetchResult() FetchResult {
+
+    FetchResult { cell = cells.NewCell(fetchResultFields()) }
+}
+
+fn NewFetchResult() FetchResult {
+    const made = freshFetchResult()
+    made
+}
+
+struct resolutionData {
+    feed ParsedFeed
+    fetch FetchResult
+    url String
+    choices cells.List<FeedLink>
+}
+
+struct Resolution implements cells.Handle<Resolution> {
+    cell cells.Cell<resolutionData>
+
+    fn Clone(self) Resolution { Resolution { cell = self.cell.Clone() } }
+
+    fn Same(self, other Resolution) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Feed(self) ParsedFeed { cells.Read(self.cell, fn(data resolutionData) ParsedFeed { data.feed.Clone() }) }
+
+    fn SetFeed(self, value ParsedFeed) void { self.cell.Edit(fn(&data resolutionData) void capture(value) { data.feed = value.Clone() }) }
+
+    fn Fetch(self) FetchResult { cells.Read(self.cell, fn(data resolutionData) FetchResult { data.fetch.Clone() }) }
+
+    fn SetFetch(self, value FetchResult) void { self.cell.Edit(fn(&data resolutionData) void capture(value) { data.fetch = value.Clone() }) }
+
+    fn Url(self) String { cells.Read(self.cell, fn(data resolutionData) String { strings.Copy(data.url) }) }
+
+    fn SetUrl(self, value String) void { self.cell.Edit(fn(&data resolutionData) void capture(value) { data.url = strings.Copy(value) }) }
+
+    fn Choices(self) cells.List<FeedLink> { cells.Read(self.cell, fn(data resolutionData) cells.List<FeedLink> { data.choices.Clone() }) }
+
+    fn SetChoices(self, value cells.List<FeedLink>) void { self.cell.Edit(fn(&data resolutionData) void capture(value) { data.choices = value.Clone() }) }
+}
+
+fn NoResolution() Resolution { Resolution { cell = cells.NullCell<resolutionData>() } }
+
+fn resolutionFields() resolutionData {
+
+    resolutionData {
+        feed = NoParsedFeed()
+        fetch = NoFetchResult()
+        url = ""
+        choices = cells.Handles<FeedLink>()
+    }
+}
+
+fn freshResolution() Resolution {
+
+    Resolution { cell = cells.NewCell(resolutionFields()) }
+}
+
+fn NewResolution() Resolution {
+    const made = freshResolution()
+    made
+}
+
+struct fetcherData {
+    session appcore.HttpSession
+}
+
+struct Fetcher implements cells.Handle<Fetcher> {
+    cell cells.Cell<fetcherData>
+
+    fn Clone(self) Fetcher { Fetcher { cell = self.cell.Clone() } }
+
+    fn Same(self, other Fetcher) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Session(self) appcore.HttpSession { cells.Read(self.cell, fn(data fetcherData) appcore.HttpSession { data.session.Clone() }) }
+
+    fn SetSession(self, value appcore.HttpSession) void { self.cell.Edit(fn(&data fetcherData) void capture(value) { data.session = value.Clone() }) }
+
+    fn Fetch(self, url String, etag String, lastModified String, cancel streams.Cancellable) Result<FetchResult, values.Fault> {
+        var msg = appcore.NoHttpMessage()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = appcore.ParseUri(url) else fault {
+                failure = .Some(fault)
+                break
+            }
+            msg = appcore.NewHttpMessageFromUri("GET", got)
+            break
+        }
+        match failure {
+            Some(e): {
+                return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Tr("Invalid address.")))
+            }
+            None: {}
+        }
+        const h = msg.GetRequestHeaders()
+        h.Replace("Accept", "application/rss+xml, application/atom+xml, application/feed+json, application/xml;q=0.9, text/xml;q=0.8, text/html;q=0.7, */*;q=0.5")
+        if etag != "" {
+            h.Replace("If-None-Match", etag)
+        }
+        if lastModified != "" {
+            h.Replace("If-Modified-Since", lastModified)
+        }
+        var bytes = values.NoOctets()
+        var failure2 Option<values.Fault> = .None
+        while true {
+            const got = FetcherReadLimited(self.Session(), msg, FetcherMaxBytes(), cancel) else fault {
+                failure2 = .Some(fault)
+                break
+            }
+            bytes = got.Clone()
+            break
+        }
+        match failure2 {
+            Some(raised): {
+                if raised.Matches("GLib.IOError.CANCELLED") {
+                    const e = raised.Clone()
+                    return .Err(e.Clone())
+                } else {
+                    const e = raised.Clone()
+                    return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Fill1(i18n.Tr("Could not connect: %s"), e.Message)))
+                }
+            }
+            None: {}
+        }
+        const r = NewFetchResult()
+        r.SetFinalUrl(msg.GetUri().ToString())
+        const status = msg.StatusCode()
+        if status == 304 {
+            r.SetNotModified(true)
+            r.SetEtag(strings.Copy(etag))
+            r.SetLastModified(strings.Copy(lastModified))
+            return .Ok(r)
+        }
+        if status < 200 || status >= 300 {
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", FetcherHttpMessage(status)))
+        }
+        if i64.From(bytes.Size()) > FetcherMaxBytes() {
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", i18n.Tr("The feed is too large.")))
+        }
+        const rh = msg.GetResponseHeaders()
+        r.SetEtag(cells.Or(rh.GetOne("ETag"), ""))
+        r.SetLastModified(cells.Or(rh.GetOne("Last-Modified"), ""))
+        r.SetContentType(cells.Or(rh.GetContentType(), ""))
+        r.SetBody(FetcherBytesToString(bytes))
+        return .Ok(r)
+    }
+
+    fn FetchPage(self, url String, cancel streams.Cancellable) Result<String, values.Fault> {
+        var msg = appcore.NoHttpMessage()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = appcore.ParseUri(url) else fault {
+                failure = .Some(fault)
+                break
+            }
+            msg = appcore.NewHttpMessageFromUri("GET", got)
+            break
+        }
+        match failure {
+            Some(e): {
+                return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Tr("Invalid address.")))
+            }
+            None: {}
+        }
+        msg.GetRequestHeaders().Replace("Accept", "text/html, application/xhtml+xml;q=0.9, */*;q=0.5")
+        var bytes = values.NoOctets()
+        var failure2 Option<values.Fault> = .None
+        while true {
+            const got = FetcherReadLimited(self.Session(), msg, FetcherMaxBytes(), cancel) else fault {
+                failure2 = .Some(fault)
+                break
+            }
+            bytes = got.Clone()
+            break
+        }
+        match failure2 {
+            Some(raised): {
+                if raised.Matches("GLib.IOError.CANCELLED") {
+                    const e = raised.Clone()
+                    return .Err(e.Clone())
+                } else {
+                    const e = raised.Clone()
+                    return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Fill1(i18n.Tr("Could not connect: %s"), e.Message)))
+                }
+            }
+            None: {}
+        }
+        const status = msg.StatusCode()
+        if status < 200 || status >= 300 {
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", FetcherHttpMessage(status)))
+        }
+        if i64.From(bytes.Size()) > FetcherMaxBytes() {
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", i18n.Tr("The page is too large.")))
+        }
+        return .Ok(Decode(bytes, cells.Or(msg.GetResponseHeaders().GetOne("Content-Type"), "")))
+    }
+
+    fn TryParse(self, f FetchResult, res Resolution) bool {
+        if !LooksLikeFeed(f.Body()) && !strings.Contains(f.ContentType(), "xml") && !strings.Contains(f.ContentType(), "json") return false
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = FeedParserParse(f.Body(), f.FinalUrl()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            res.SetFeed(got.Clone())
+            res.SetFetch(f.Clone())
+            res.SetUrl(f.FinalUrl())
+            return true
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("Singularity.Apps.News.FeedError") {
+                    const e = raised.Clone()
+                    return false
+                } else {
+                }
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Resolve(self, address String, cancel streams.Cancellable) Result<Resolution, values.Fault> {
+        const res = NewResolution()
+        const got = self.Fetch(address, "", "", cancel) else fault { return .Err(fault) }
+        const first = got.Clone()
+        if self.TryParse(first, res) return .Ok(res)
+        const links = FindFeeds(first.Body(), first.FinalUrl())
+        if links.Size() > 1 {
+            res.SetChoices(links.Clone())
+            return .Ok(res)
+        }
+        var candidates = cells.Texts()
+        if links.Size() == 1 {
+            candidates.Add(links.At(0).Url())
+        } else {
+            for g in Guesses(first.FinalUrl()).Items() {
+                candidates.Add(strings.Copy(g))
+            }
+        }
+        for c in candidates.Items() {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got2 = self.Fetch(c, "", "", cancel) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const f = got2.Clone()
+                if self.TryParse(f, res) return .Ok(res)
+                break
+            }
+            match failure {
+                Some(raised): {
+                    if raised.Matches("GLib.IOError.CANCELLED") {
+                        const e = raised.Clone()
+                        return .Err(e.Clone())
+                    } else {
+                        const e = raised.Clone()
+                        if links.Size() == 1 {
+                            return .Err(e.Clone())
+                        }
+                    }
+                }
+                None: {}
+            }
+        }
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("No feed at this address.")))
+    }
+}
+
+fn NoFetcher() Fetcher { Fetcher { cell = cells.NullCell<fetcherData>() } }
+
+fn fetcherFields() fetcherData {
+
+    fetcherData {
+        session = appcore.NoHttpSession()
+    }
+}
+
+fn freshFetcher() Fetcher {
+
+    Fetcher { cell = cells.NewCell(fetcherFields()) }
+}
+
+fn NewFetcher() Fetcher {
+    const made = freshFetcher()
+    made.SetSession(appcore.NewHttpSession())
+    made.Session().SetMaxConnsPerHost(2)
+    made.Session().SetUserAgent("SingularityNews/0.1 (+https://github.com/singularityos-lab)")
+    made.Session().SetTimeout(30)
+    made
+}
+
+fn FetcherMaxBytes() i64 { i64.From(16 * 1024 * 1024) }
+
+fn FetcherHttpMessage(status u32) String {
+    if status == 401 || status == 403 {
+        return i18n.Fill1(i18n.Tr("Access refused (error %u)."), format.U32(status))
+    }
+    if status == 404 return i18n.Tr("Feed not found (error 404).")
+    if status == 410 return i18n.Tr("Feed deleted (error 410).")
+    if status == 429 return i18n.Tr("Rate-limited by the server. Try again later.")
+    if status >= 500 return i18n.Fill1(i18n.Tr("Server error %u."), format.U32(status))
+    return i18n.Fill1(i18n.Tr("Server error %u."), format.U32(status))
+}
+
+fn FetcherReadLimited(session appcore.HttpSession, msg appcore.HttpMessage, max i64, cancel streams.Cancellable) Result<values.Octets, values.Fault> {
+    session.SendLimited(msg, values.IntOfI64(max), cancel)
+}
+
+fn FetcherBytesToString(bytes values.Octets) String { bytes.Text() }
+
+struct refresherData {
+    store Store
+    fetcher Fetcher
+    queue cells.List<Feed>
+    active i32
+    added i32
+    failed i32
+    cancel streams.Cancellable
+    running bool
+    done i32
+    total i32
+    doneEvent cells.Signal0
+    finishedEvent cells.Signal<refresherFinished>
+}
+
+struct Refresher implements cells.Handle<Refresher> {
+    cell cells.Cell<refresherData>
+
+    fn Clone(self) Refresher { Refresher { cell = self.cell.Clone() } }
+
+    fn Same(self, other Refresher) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Store(self) Store { cells.Read(self.cell, fn(data refresherData) Store { data.store.Clone() }) }
+
+    fn SetStore(self, value Store) void { self.cell.Edit(fn(&data refresherData) void capture(value) { data.store = value.Clone() }) }
+
+    fn Fetcher(self) Fetcher { cells.Read(self.cell, fn(data refresherData) Fetcher { data.fetcher.Clone() }) }
+
+    fn SetFetcher(self, value Fetcher) void { self.cell.Edit(fn(&data refresherData) void capture(value) { data.fetcher = value.Clone() }) }
+
+    fn Queue(self) cells.List<Feed> { cells.Read(self.cell, fn(data refresherData) cells.List<Feed> { data.queue.Clone() }) }
+
+    fn SetQueue(self, value cells.List<Feed>) void { self.cell.Edit(fn(&data refresherData) void capture(value) { data.queue = value.Clone() }) }
+
+    fn Active(self) i32 { cells.Read(self.cell, fn(data refresherData) i32 { data.active }) }
+
+    fn SetActive(self, value i32) void { self.cell.Edit(fn(&data refresherData) void capture(value) { data.active = value }) }
+
+    fn Added(self) i32 { cells.Read(self.cell, fn(data refresherData) i32 { data.added }) }
+
+    fn SetAdded(self, value i32) void { self.cell.Edit(fn(&data refresherData) void capture(value) { data.added = value }) }
+
+    fn Failed(self) i32 { cells.Read(self.cell, fn(data refresherData) i32 { data.failed }) }
+
+    fn SetFailed(self, value i32) void { self.cell.Edit(fn(&data refresherData) void capture(value) { data.failed = value }) }
+
+    fn Cancel(self) streams.Cancellable { cells.Read(self.cell, fn(data refresherData) streams.Cancellable { data.cancel.Clone() }) }
+
+    fn SetCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data refresherData) void capture(value) { data.cancel = value.Clone() }) }
+
+    fn Running(self) bool { cells.Read(self.cell, fn(data refresherData) bool { data.running }) }
+
+    fn SetRunning(self, value bool) void { self.cell.Edit(fn(&data refresherData) void capture(value) { data.running = value }) }
+
+    fn Done(self) i32 { cells.Read(self.cell, fn(data refresherData) i32 { data.done }) }
+
+    fn SetDone(self, value i32) void {
+        self.cell.Edit(fn(&data refresherData) void capture(value) { data.done = value })
+        self.doneChanged().Emit()
+    }
+
+    fn doneChanged(self) cells.Signal0 { cells.Read(self.cell, fn(data refresherData) cells.Signal0 { data.doneEvent.Clone() }) }
+
+    /// Runs a handler when the number of updated feeds changes.
+    fn OnDone(self, $handler fn() void) u64 { self.doneChanged().Connect($handler) }
+
+    fn Total(self) i32 { cells.Read(self.cell, fn(data refresherData) i32 { data.total }) }
+
+    fn SetTotal(self, value i32) void { self.cell.Edit(fn(&data refresherData) void capture(value) { data.total = value }) }
+
+    fn OnFinished(self, $handler fn(i32, i32, bool) void) u64 { cells.Read(self.cell, fn(data refresherData) cells.Signal<refresherFinished> { data.finishedEvent.Clone() }).Connect(fn(value refresherFinished) void capture($handler) { handler(value.added, value.failed, value.offline) }) }
+
+    fn EmitFinished(self, added i32, failed i32, offline bool) void { cells.Read(self.cell, fn(data refresherData) cells.Signal<refresherFinished> { data.finishedEvent.Clone() }).Emit(refresherFinished { added = added failed = failed offline = offline }) }
+
+    fn ForgetFinished(self, id u64) void { cells.Read(self.cell, fn(data refresherData) cells.Signal<refresherFinished> { data.finishedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        self.doneChanged().Disconnect(id)
+        cells.Read(self.cell, fn(data refresherData) cells.Signal<refresherFinished> { data.finishedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Refresh(self, feeds cells.List<Feed>) void {
+        if !sinty.NetworkAvailable() {
+            self.EmitFinished(0, 0, true)
+            return
+        }
+        for f in feeds.Items() {
+            if f.Busy() continue
+            f.SetBusy(true)
+            self.Queue().Add(f.Clone())
+            self.SetTotal(self.Total() + 1)
+        }
+        if !self.Running() {
+            self.SetRunning(true)
+            self.SetAdded(0)
+            self.SetFailed(0)
+            self.SetCancel(streams.NewCancellable())
+        }
+        self.Pump()
+    }
+
+    fn Stop(self) void {
+        if !self.Cancel().IsNull() {
+            self.Cancel().Cancel()
+        }
+    }
+
+    fn Pump(self) void {
+        while self.Active() < RefresherParallel() && !self.Queue().IsEmpty() {
+            const f = self.Queue().RemoveAt(0)
+            self.SetActive(self.Active() + 1)
+            const owner = self.Clone()
+            const f2 = f.Clone()
+            fibers.Start(fn() void capture($owner, $f2) {
+                owner.UpdateFeed(f2)
+                owner.SetActive(owner.Active() - 1)
+                owner.SetDone(owner.Done() + 1)
+                if owner.Queue().IsEmpty() && owner.Active() == 0 {
+                    owner.SetRunning(false)
+                    owner.Store().SetLastRefresh(values.RealMicros() / 1000000)
+                    owner.Store().TouchMeta()
+                    const a = owner.Added()
+                    const fl = owner.Failed()
+                    owner.SetDone(0)
+                    owner.SetTotal(0)
+                    owner.EmitFinished(a, fl, false)
+                } else {
+                    owner.Pump()
+                }
+            })
+        }
+    }
+
+    fn UpdateFeed(self, f Feed) void {
+        const now = values.RealMicros() / 1000000
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Fetcher().Fetch(f.Url(), f.Etag(), f.LastModified(), self.Cancel()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const r = got.Clone()
+            f.SetLastChecked(now)
+            if !r.NotModified() {
+                const got2 = FeedParserParse(r.Body(), r.FinalUrl()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const parsed = got2.Clone()
+                f.SetEtag(r.Etag())
+                f.SetLastModified(r.LastModified())
+                self.SetAdded(self.Added() + self.Store().Merge(f, parsed, now))
+            }
+            f.SetError("")
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.IOError.CANCELLED") {
+                } else {
+                    const e = raised.Clone()
+                    f.SetError(strings.Copy(e.Message))
+                    self.SetFailed(self.Failed() + 1)
+                }
+            }
+            None: {}
+        }
+        f.SetBusy(false)
+        self.Store().TouchMeta()
+    }
+}
+
+fn NoRefresher() Refresher { Refresher { cell = cells.NullCell<refresherData>() } }
+
+fn refresherFields() refresherData {
+
+    refresherData {
+        store = NoStore()
+        fetcher = NewFetcher()
+        queue = cells.Handles<Feed>()
+        active = 0
+        added = 0
+        failed = 0
+        cancel = streams.NoCancellable()
+        running = false
+        done = 0
+        total = 0
+        doneEvent = cells.NewSignal0()
+        finishedEvent = cells.NewSignal<refresherFinished>()
+    }
+}
+
+fn freshRefresher() Refresher {
+
+    Refresher { cell = cells.NewCell(refresherFields()) }
+}
+
+fn NewRefresher(store Store) Refresher {
+    const made = freshRefresher()
+    made.SetStore(store.Clone())
+    made
+}
+
+fn RefresherParallel() i32 { 4 }

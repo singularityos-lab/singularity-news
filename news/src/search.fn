@@ -1,0 +1,95 @@
+package news
+
+import sinty
+import sinty.cells
+import sinty.i18n
+import sinty.platform
+import sinty.values
+import sit.gio as gio
+import std.text as strings
+import texts
+
+fn searchLimit() i32 { 20 }
+
+fn termsOf(list texts.List) String { cells.Strip(texts.Join(list, " ")) }
+
+fn searchResults(app NewsApp, terms texts.List) texts.List {
+    var ids = texts.NewList()
+    const query = termsOf(terms)
+    if cells.CharCount(query) < 2 || app.Store().IsNull() return ids
+    const found = cells.Handles<Article>()
+    for a in app.Store().Articles().Values().Items() {
+        if app.Store().Feed(a.FeedId()).IsNull() continue
+        if a.Matches(query) { found.Add(a.Clone()) }
+    }
+    const wanted = platform.CaseFold(query)
+    found.Sort(fn(x Article, y Article) i32 capture(wanted) {
+        const tx = strings.Contains(platform.CaseFold(x.Title()), wanted)
+        const ty = strings.Contains(platform.CaseFold(y.Title()), wanted)
+        if tx != ty return -1 if tx else 1
+        -1 if x.Published() > y.Published() else (1 if x.Published() < y.Published() else 0)
+    })
+    for a in found.Items() {
+        ids.Append(a.Key())
+        if ids.Len() >= searchLimit() break
+    }
+    ids
+}
+
+fn storedArticle(app NewsApp, id String) Article { values.ValueOr<Article>(app.Store().Articles().Get(id), NoArticle()) }
+
+fn describeArticle(app NewsApp, a Article) String {
+    const f = app.Store().Feed(a.FeedId())
+    const source = f.DisplayTitle() if !f.IsNull() else a.SourceName()
+    if a.Published() <= 0 return source
+    const day = platform.DateTimeFromUnixLocal(a.Published()).Format("%x")
+    source if day == "" else source + " · " + day
+}
+
+fn replyMetas(app NewsApp, call sinty.SearchCall) void {
+    var metas = sinty.NewSearchMetas()
+    var index = 0
+    while index < call.Ids.Len() {
+        const id = call.Ids.At(index)
+        index += 1
+        const a = storedArticle(app, id)
+        if a.IsNull() continue
+        const meta = sinty.SearchMeta { Id = id Name = a.Title() if a.Title() != "" else i18n.Tr("Untitled Article") Description = describeArticle(app, a) Icon = "" Score = 0.0 }
+        if a.Link() == "" {
+            metas.Add(meta)
+            continue
+        }
+        var buttons = sinty.NewSearchActions()
+        buttons.Add("browser", i18n.Tr("Open in Browser"), "web-browser-symbolic")
+        metas.AddWithActions(meta, &buttons)
+    }
+    sinty.ReplySearchMetas(call, &metas)
+}
+
+/// Opens an address in the application the person chose for it.
+fn openAddress(address String) void {
+    gio.AppInfoLaunchDefaultForUri(address, gio.NewAppLaunchContext()) else problem {
+        values.Warn("news: " + problem.Message)
+        return
+    }
+}
+
+/// Answers one call of the desktop search.
+fn AnswerSearch(app NewsApp, call sinty.SearchCall) void {
+    const method = strings.Copy(call.Method)
+    if method == "GetInitialResultSet" || method == "GetSubsearchResultSet" {
+        sinty.ReplySearchResults(call, searchResults(app, call.Terms))
+        return
+    }
+    if method == "GetResultMetas" {
+        replyMetas(app, call)
+        return
+    }
+    if method == "ActivateResult" { app.OpenArticle(call.Id) }
+    if method == "ActivateAction" && call.Action == "browser" {
+        const a = storedArticle(app, call.Id)
+        if !a.IsNull() && a.Link() != "" { openAddress(a.Link()) }
+    }
+    if method == "LaunchSearch" { app.SearchArticles(texts.Join(call.Terms, " ")) }
+    sinty.ReplySearchDone(call)
+}

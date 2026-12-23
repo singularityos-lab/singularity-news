@@ -1,0 +1,260 @@
+package news
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+
+struct articleRowData {
+    source Option<sit.Label>
+    date Option<sit.Label>
+    title Option<sit.Label>
+    excerpt Option<sit.Label>
+    thumb Option<sit.Picture>
+    thumbFrame Option<sit.Box>
+    star Option<sit.Image>
+    dot sit.WidgetRef
+    article Article
+    changedHandler u64
+    loading streams.Cancellable
+}
+
+struct ArticleRow implements cells.Handle<ArticleRow> {
+    native Option<sit.Box>
+    cell cells.Cell<articleRowData>
+
+    fn Clone(self) ArticleRow { ArticleRow { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other ArticleRow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Source(self) sit.Label { cells.Read(self.cell, fn(data articleRowData) sit.Label { values.Must(data.source) }) }
+
+    fn SetSource(self, value sit.Label) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.source = .Some(value) }) }
+
+    fn Date(self) sit.Label { cells.Read(self.cell, fn(data articleRowData) sit.Label { values.Must(data.date) }) }
+
+    fn SetDate(self, value sit.Label) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.date = .Some(value) }) }
+
+    fn Title(self) sit.Label { cells.Read(self.cell, fn(data articleRowData) sit.Label { values.Must(data.title) }) }
+
+    fn SetTitle(self, value sit.Label) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.title = .Some(value) }) }
+
+    fn Excerpt(self) sit.Label { cells.Read(self.cell, fn(data articleRowData) sit.Label { values.Must(data.excerpt) }) }
+
+    fn SetExcerpt(self, value sit.Label) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.excerpt = .Some(value) }) }
+
+    fn Thumb(self) sit.Picture { cells.Read(self.cell, fn(data articleRowData) sit.Picture { values.Must(data.thumb) }) }
+
+    fn SetThumb(self, value sit.Picture) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.thumb = .Some(value) }) }
+
+    fn ThumbFrame(self) sit.Box { cells.Read(self.cell, fn(data articleRowData) sit.Box { values.Must(data.thumbFrame) }) }
+
+    fn SetThumbFrame(self, value sit.Box) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.thumbFrame = .Some(value) }) }
+
+    fn Star(self) sit.Image { cells.Read(self.cell, fn(data articleRowData) sit.Image { values.Must(data.star) }) }
+
+    fn SetStar(self, value sit.Image) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.star = .Some(value) }) }
+
+    fn Dot(self) sit.WidgetRef { cells.Read(self.cell, fn(data articleRowData) sit.WidgetRef { data.dot }) }
+
+    fn SetDot(self, value sit.WidgetRef) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.dot = value }) }
+
+    fn Article(self) Article { cells.Read(self.cell, fn(data articleRowData) Article { data.article.Clone() }) }
+
+    fn SetArticle(self, value Article) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.article = value.Clone() }) }
+
+    fn ChangedHandler(self) u64 { cells.Read(self.cell, fn(data articleRowData) u64 { data.changedHandler }) }
+
+    fn SetChangedHandler(self, value u64) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.changedHandler = value }) }
+
+    fn Loading(self) streams.Cancellable { cells.Read(self.cell, fn(data articleRowData) streams.Cancellable { data.loading.Clone() }) }
+
+    fn SetLoading(self, value streams.Cancellable) void { self.cell.Edit(fn(&data articleRowData) void capture(value) { data.loading = value.Clone() }) }
+
+    fn Bind(self, a Article, feedTitle String) void {
+        self.Unbind()
+        self.SetArticle(a.Clone())
+        self.Source().SetLabel(feedTitle)
+        self.Date().SetLabel(ArticleRowFormatDate(a.Published()))
+        const row = self.Clone()
+        self.SetChangedHandler(a.OnChanged(fn(name String) void capture($row) {
+            discard name
+            row.Sync()
+        }))
+        self.Sync()
+        self.Thumb().UnsetPaintable()
+        self.ThumbFrame().SetVisible(false)
+        if a.Thumbnail() != "" {
+            self.SetLoading(streams.NewCancellable())
+            const cancel = self.Loading()
+            const bound = a.Clone()
+            const a2 = a.Clone()
+            const cancel2 = cancel.Clone()
+            const owner = self.Clone()
+            const bound2 = bound.Clone()
+            fibers.Start(fn() void capture($a2, $cancel2, $owner, $bound2) {
+                const outcome = ImageCacheGetDefault().Load(a2.Thumbnail(), 144, true, cancel2)
+                const tex = outcome
+                if cancel2.IsCancelled() || !owner.Article().Same(bound2) || tex.IsNone() return
+                owner.Thumb().SetPaintable(values.Must(tex))
+                owner.ThumbFrame().SetVisible(true)
+            })
+        }
+    }
+
+    fn Unbind(self) void {
+        if !self.Loading().IsNull() {
+            self.Loading().Cancel()
+            self.SetLoading(streams.NoCancellable())
+        }
+        if !self.Article().IsNull() {
+            self.Article().DisconnectHandler(self.ChangedHandler())
+        }
+        self.SetChangedHandler(0)
+        self.SetArticle(NoArticle())
+    }
+
+    fn Sync(self) void {
+        if self.Article().IsNull() return
+        const muted = self.Article().Muted() != ""
+        if muted {
+            self.base().AddCssClass("news-row-muted")
+            self.Title().SetLabel(i18n.Tr("Muted Article"))
+            self.Excerpt().SetLabel(i18n.Fill1(i18n.Tr("It mentions %s. Select it to read it."), self.Article().Muted()))
+            self.Excerpt().SetVisible(true)
+            self.ThumbFrame().SetOpacity(0.0)
+        } else {
+            self.base().RemoveCssClass("news-row-muted")
+            self.Title().SetLabel(self.Article().Title())
+            self.Excerpt().SetLabel(self.Article().Excerpt())
+            self.Excerpt().SetVisible(self.Article().Excerpt() != "")
+            self.ThumbFrame().SetOpacity(1.0)
+        }
+        self.Dot().SetOpacity(1.0 if self.Article().Unread() else 0.0)
+        self.Star().SetVisible(self.Article().Starred())
+        if self.Article().Unread() {
+            self.base().AddCssClass("news-row-unread")
+            self.base().RemoveCssClass("news-row-read")
+        } else {
+            self.base().AddCssClass("news-row-read")
+            self.base().RemoveCssClass("news-row-unread")
+        }
+        var parts = cells.TextsOf([i18n.Tr("Muted Article") if muted else self.Article().Title()])
+        if self.Article().Unread() {
+            parts.Add(i18n.Tr("Unread"))
+        }
+        if self.Article().Starred() {
+            parts.Add(i18n.Tr("Starred"))
+        }
+        self.base().UpdateProperty(.Label, sit.AccessibleString(cells.Join(", ", parts)))
+    }
+}
+
+fn NoArticleRow() ArticleRow { ArticleRow { native = .None cell = cells.NullCell<articleRowData>() } }
+
+fn articleRowFields() articleRowData {
+
+    articleRowData {
+        source = .None
+        date = .None
+        title = .None
+        excerpt = .None
+        thumb = .None
+        thumbFrame = .None
+        star = .None
+        dot = sit.NoWidget()
+        article = NoArticle()
+        changedHandler = 0
+        loading = streams.NoCancellable()
+    }
+}
+
+fn freshArticleRow() ArticleRow {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 12)
+    ArticleRow { native = .Some(base) cell = cells.NewCell(articleRowFields()) }
+}
+
+fn NewArticleRow() ArticleRow {
+    const made = freshArticleRow()
+    made.base().AddCssClass("news-row")
+    const marker = sit.NewBox(sit.Orientation.Vertical, 0)
+    marker.SetValign(sit.Align.Start)
+    marker.SetMarginTop(5)
+    made.SetDot(sit.NewBox(sit.Orientation.Horizontal, 0).AsWidget())
+    made.Dot().AddCssClass("news-unread-dot")
+    made.Dot().SetSizeRequest(8, 8)
+    marker.Append(made.Dot())
+    made.base().Append(marker)
+    const textsValue = sit.NewBox(sit.Orientation.Vertical, 3)
+    textsValue.SetHexpand(true)
+    const head = sit.NewBox(sit.Orientation.Horizontal, 6)
+    made.SetSource(sit.NewLabel(""))
+    made.Source().SetXalign(0)
+    made.Source().SetHexpand(true)
+    made.Source().SetEllipsize(sit.EllipsizeMode.End)
+    made.Source().AddCssClass("news-row-source")
+    head.Append(made.Source())
+    made.SetStar(sit.NewImageFromIconName("starred-symbolic"))
+    made.Star().SetPixelSize(12)
+    made.Star().AddCssClass("news-star")
+    head.Append(made.Star())
+    made.SetDate(sit.NewLabel(""))
+    made.Date().AddCssClass("news-row-date")
+    head.Append(made.Date())
+    textsValue.Append(head)
+    made.SetTitle(sit.NewLabel(""))
+    made.Title().SetXalign(0)
+    made.Title().SetWrap(true)
+    made.Title().SetWrapMode(sit.WrapMode.WordChar)
+    made.Title().SetLines(3)
+    made.Title().SetEllipsize(sit.EllipsizeMode.End)
+    made.Title().AddCssClass("news-row-title")
+    textsValue.Append(made.Title())
+    made.SetExcerpt(sit.NewLabel(""))
+    made.Excerpt().SetXalign(0)
+    made.Excerpt().SetWrap(true)
+    made.Excerpt().SetWrapMode(sit.WrapMode.WordChar)
+    made.Excerpt().SetLines(2)
+    made.Excerpt().SetEllipsize(sit.EllipsizeMode.End)
+    made.Excerpt().AddCssClass("news-row-excerpt")
+    textsValue.Append(made.Excerpt())
+    made.base().Append(textsValue)
+    made.SetThumb(sit.NewPicture())
+    made.Thumb().SetContentFit(sit.ContentFit.Cover)
+    made.Thumb().SetCanShrink(true)
+    made.Thumb().SetSizeRequest(72, 72)
+    made.SetThumbFrame(sit.NewBox(sit.Orientation.Horizontal, 0))
+    made.ThumbFrame().AddCssClass("news-thumb")
+    made.ThumbFrame().SetOverflow(sit.Overflow.Hidden)
+    made.ThumbFrame().SetValign(sit.Align.Start)
+    made.ThumbFrame().Append(made.Thumb())
+    made.base().Append(made.ThumbFrame())
+    made
+}
+
+fn ArticleRowFormatDate(stamp i64) String {
+    if stamp <= 0 return ""
+    const dt = platform.DateTimeFromUnixLocal(stamp)
+    const now = platform.DateTimeNowLocal()
+    const diff = now.Difference(dt)
+    if diff < 0 return dt.Format("%H:%M")
+    if diff < 3600000000 {
+        const m = values.IntOfI64(diff / 60000000)
+        return i18n.Tr("Now") if m <= 1 else i18n.Fill1(i18n.TrN("%d min", "%d min", m), format.I32(m))
+    }
+    if dt.GetYear() == now.GetYear() && dt.GetDayOfYear() == now.GetDayOfYear() return dt.Format("%H:%M")
+    if diff < i64.From(2) * 86400000000 && now.AddDays(-1).GetDayOfYear() == dt.GetDayOfYear() return i18n.Tr("Yesterday")
+    if diff < i64.From(7) * 86400000000 return dt.Format("%a")
+    if dt.GetYear() == now.GetYear() return cells.Strip(dt.Format("%e %b"))
+    return cells.Strip(dt.Format("%e %b %Y"))
+}

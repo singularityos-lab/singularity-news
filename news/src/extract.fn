@@ -1,0 +1,814 @@
+package news
+
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sinty.xmldoc
+import std.text as strings
+
+fn copyWork(value fibers.Fiber) fibers.Fiber { value.Clone() }
+
+fn differentWork(left fibers.Fiber, right fibers.Fiber) bool {
+    discard left
+    discard right
+    false
+}
+
+fn waitingWork() cells.List<fibers.Fiber> { cells.NewList<fibers.Fiber>(copyWork, differentWork) }
+
+struct fullTextData {
+    fetcher Fetcher
+    dir String
+    memory cells.Map<String, String>
+    failed cells.Set<String>
+    waiting cells.Map<String, cells.List<fibers.Fiber>>
+}
+
+struct FullText implements cells.Handle<FullText> {
+    cell cells.Cell<fullTextData>
+
+    fn Clone(self) FullText { FullText { cell = self.cell.Clone() } }
+
+    fn Same(self, other FullText) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Fetcher(self) Fetcher { cells.Read(self.cell, fn(data fullTextData) Fetcher { data.fetcher.Clone() }) }
+
+    fn SetFetcher(self, value Fetcher) void { self.cell.Edit(fn(&data fullTextData) void capture(value) { data.fetcher = value.Clone() }) }
+
+    fn Dir(self) String { cells.Read(self.cell, fn(data fullTextData) String { strings.Copy(data.dir) }) }
+
+    fn SetDir(self, value String) void { self.cell.Edit(fn(&data fullTextData) void capture(value) { data.dir = strings.Copy(value) }) }
+
+    fn Memory(self) cells.Map<String, String> { cells.Read(self.cell, fn(data fullTextData) cells.Map<String, String> { data.memory.Clone() }) }
+
+    fn SetMemory(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data fullTextData) void capture(value) { data.memory = value.Clone() }) }
+
+    fn Failed(self) cells.Set<String> { cells.Read(self.cell, fn(data fullTextData) cells.Set<String> { data.failed.Clone() }) }
+
+    fn SetFailed(self, value cells.Set<String>) void { self.cell.Edit(fn(&data fullTextData) void capture(value) { data.failed = value.Clone() }) }
+
+    fn Waiting(self) cells.Map<String, cells.List<fibers.Fiber>> { cells.Read(self.cell, fn(data fullTextData) cells.Map<String, cells.List<fibers.Fiber>> { data.waiting.Clone() }) }
+
+    fn SetWaiting(self, value cells.Map<String, cells.List<fibers.Fiber>>) void { self.cell.Edit(fn(&data fullTextData) void capture(value) { data.waiting = value.Clone() }) }
+
+    fn PathFor(self, link String) String {
+        return values.JoinPath([self.Dir(), platform.ComputeForText(platform.ChecksumType.Sha1, link) + ".html"])
+    }
+
+    fn Cached(self, link String) Option<String> {
+        if link == "" return .None
+        if self.Memory().Has(link) return self.Memory().Get(link)
+        var text Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile(self.PathFor(link)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            if !true return .None
+            break
+        }
+        match failure {
+            Some(e): {
+                return .None
+            }
+            None: {}
+        }
+        self.Memory().Set(strings.Copy(link), cells.OrEmpty(text))
+        return text
+    }
+
+    fn Store(self, link String, html String) void {
+        self.Memory().Set(strings.Copy(link), strings.Copy(html))
+        discard values.MakeDirectories(self.Dir())
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.WriteFile(self.PathFor(link), values.OctetsOfText(html)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Could not cache the full article: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn HasFailed(self, link String) bool {
+        return self.Failed().Has(link)
+    }
+
+    fn ForgetFailure(self, link String) void {
+        discard self.Failed().Remove(link)
+    }
+
+    fn Prune(self, maxAgeDays i32) void {
+        const limit = values.RealMicros() / 1000000 - i64.From(maxAgeDays) * 86400
+        const names = values.ListDirectory(self.Dir()) else { return }
+        for name in names.Items() {
+            const path = values.JoinPath([self.Dir(), name])
+            const stamp = sinty.ReadFileStamp(path) else { continue }
+            if stamp.Seconds < limit { discard values.RemoveFile(path) }
+        }
+    }
+
+    fn Load(self, link String, title String, cancel streams.Cancellable) Result<String, values.Fault> {
+        var hit = self.Cached(link)
+        if !hit.IsNone() return .Ok(cells.OrEmpty(hit))
+        if self.Waiting().Has(link) {
+            values.ValueOr<cells.List<fibers.Fiber>>(self.Waiting().Get(link), cells.NullList<fibers.Fiber>()).Add(fibers.Current())
+            fibers.Pause()
+            hit = self.Cached(link)
+            if !hit.IsNone() return .Ok(cells.OrEmpty(hit))
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.EMPTY", i18n.Tr("Full article not found on the page.")))
+        }
+        self.Waiting().Set(strings.Copy(link), waitingWork())
+        var left Option<values.Fault> = .None
+        while true {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = self.Fetcher().FetchPage(link, cancel) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const page = strings.Copy(got)
+                const html = Article(page, title)
+                if html == "" {
+                    discard self.Failed().Add(strings.Copy(link))
+                    failure = .Some(values.NewFault("Singularity.Apps.News.FeedError.EMPTY", i18n.Tr("Full article not found on the page.")))
+                    break
+                }
+                self.Store(link, html)
+                const result = strings.Copy(html)
+                const list = values.ValueOr<cells.List<fibers.Fiber>>(self.Waiting().Get(link), cells.NullList<fibers.Fiber>())
+                discard self.Waiting().Unset(link)
+                for w in list.Items() {
+                    w.Resume()
+                }
+                return .Ok(result)
+            }
+            match failure {
+                Some(raised): {
+                    if raised.Matches("GLib.IOError.CANCELLED") {
+                        const e = raised.Clone()
+                        left = .Some(e.Clone())
+                        break
+                    } else {
+                        const e = raised.Clone()
+                        discard self.Failed().Add(strings.Copy(link))
+                        left = .Some(e.Clone())
+                        break
+                    }
+                }
+                None: {}
+            }
+            break
+        }
+        const list = values.ValueOr<cells.List<fibers.Fiber>>(self.Waiting().Get(link), cells.NullList<fibers.Fiber>())
+        discard self.Waiting().Unset(link)
+        for w in list.Items() {
+            w.Resume()
+        }
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+}
+
+fn NoFullText() FullText { FullText { cell = cells.NullCell<fullTextData>() } }
+
+fn fullTextFields() fullTextData {
+
+    fullTextData {
+        fetcher = NoFetcher()
+        dir = ""
+        memory = cells.TextTable()
+        failed = cells.TextSet()
+        waiting = cells.TextMap<cells.List<fibers.Fiber>>(fn(value cells.List<fibers.Fiber>) cells.List<fibers.Fiber> { value.Clone() })
+    }
+}
+
+fn freshFullText() FullText {
+
+    FullText { cell = cells.NewCell(fullTextFields()) }
+}
+
+fn NewFullText(fetcher Fetcher, dir Option<String>) FullText {
+    const made = freshFullText()
+    made.SetFetcher(fetcher.Clone())
+    made.SetDir(cells.Or(dir, values.JoinPath([values.UserCacheDirectory(), "singularity-news", "fulltext"])))
+    made
+}
+
+struct candidateData {
+    node xmldoc.Node
+    score f64
+}
+
+struct Candidate implements cells.Handle<Candidate> {
+    cell cells.Cell<candidateData>
+
+    fn Clone(self) Candidate { Candidate { cell = self.cell.Clone() } }
+
+    fn Same(self, other Candidate) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Node(self) xmldoc.Node { cells.Read(self.cell, fn(data candidateData) xmldoc.Node { data.node }) }
+
+    fn SetNode(self, value xmldoc.Node) void { self.cell.Edit(fn(&data candidateData) void capture(value) { data.node = value }) }
+
+    fn Score(self) f64 { cells.Read(self.cell, fn(data candidateData) f64 { data.score }) }
+
+    fn SetScore(self, value f64) void { self.cell.Edit(fn(&data candidateData) void capture(value) { data.score = value }) }
+}
+
+fn NoCandidate() Candidate { Candidate { cell = cells.NullCell<candidateData>() } }
+
+fn candidateFields() candidateData {
+
+    candidateData {
+        node = xmldoc.NoNode()
+        score = 0.0
+    }
+}
+
+fn freshCandidate() Candidate {
+
+    Candidate { cell = cells.NewCell(candidateFields()) }
+}
+
+fn NewCandidate() Candidate {
+    const made = freshCandidate()
+    made
+}
+
+struct scorerData {
+    table cells.Map<i64, Candidate>
+    order cells.List<Candidate>
+}
+
+struct Scorer implements cells.Handle<Scorer> {
+    cell cells.Cell<scorerData>
+
+    fn Clone(self) Scorer { Scorer { cell = self.cell.Clone() } }
+
+    fn Same(self, other Scorer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Table(self) cells.Map<i64, Candidate> { cells.Read(self.cell, fn(data scorerData) cells.Map<i64, Candidate> { data.table.Clone() }) }
+
+    fn SetTable(self, value cells.Map<i64, Candidate>) void { self.cell.Edit(fn(&data scorerData) void capture(value) { data.table = value.Clone() }) }
+
+    fn Order(self) cells.List<Candidate> { cells.Read(self.cell, fn(data scorerData) cells.List<Candidate> { data.order.Clone() }) }
+
+    fn SetOrder(self, value cells.List<Candidate>) void { self.cell.Edit(fn(&data scorerData) void capture(value) { data.order = value.Clone() }) }
+
+    fn GetOrAdd(self, n xmldoc.Node) Candidate {
+        var c = values.ValueOr<Candidate>(self.Table().Get(values.LongOfU64(n.Id())), NoCandidate())
+        if !c.IsNull() return c
+        c = NewCandidate()
+        c.SetNode(n)
+        c.SetScore(self.BaseScore(n))
+        self.Table().Set(values.LongOfU64(n.Id()), c.Clone())
+        self.Order().Add(c.Clone())
+        return c
+    }
+
+    fn BaseScore(self, n xmldoc.Node) f64 {
+        var s = 0.0
+        const subject = values.Down(n.Name())
+        if subject == "article" {
+            s = 12.0
+        }
+        if subject == "main" {
+            s = 8.0
+        }
+        if subject == "div" || subject == "section" {
+            s = 4.0
+        }
+        if subject == "pre" || subject == "td" || subject == "blockquote" {
+            s = 3.0
+        }
+        if subject == "ul" || subject == "ol" || subject == "dl" || subject == "li" || subject == "form" {
+            s = -3.0
+        }
+        if subject == "h1" || subject == "h2" || subject == "h3" || subject == "h4" || subject == "h5" || subject == "h6" || subject == "th" || subject == "header" {
+            s = -5.0
+        }
+        const label = LabelOf(n)
+        if HasAny(label, Signal()) {
+            s = s + 20.0
+        }
+        if HasAny(label, Noise()) {
+            s = s - 20.0
+        }
+        if strings.Contains(cells.Or(n.Prop("itemprop"), ""), "articleBody") {
+            s = s + 30.0
+        }
+        return s
+    }
+}
+
+fn NoScorer() Scorer { Scorer { cell = cells.NullCell<scorerData>() } }
+
+fn scorerFields() scorerData {
+
+    scorerData {
+        table = cells.LongMap<Candidate>(fn(value Candidate) Candidate { value.Clone() })
+        order = cells.Handles<Candidate>()
+    }
+}
+
+fn freshScorer() Scorer {
+
+    Scorer { cell = cells.NewCell(scorerFields()) }
+}
+
+fn NewScorer() Scorer {
+    const made = freshScorer()
+    made
+}
+
+@threadlocal
+var removedKept cells.List<String> = cells.TextsOf(["script", "style", "noscript", "template", "form", "button", "input", "select", "textarea", "label", "nav", "aside", "footer", "svg", "canvas", "dialog", "link", "meta", "object", "embed", "head", "title", "menu"])
+
+fn Removed() cells.List<String> { removedKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var noiseKept cells.List<String> = cells.TextsOf(["comment", "share", "sharing", "social", "related", "sidebar", "footer", "masthead", "navbar", "navigation", "menu", "promo", "advert", "ad-slot", "ads-", "sponsor", "newsletter", "subscribe", "signup", "sign-up", "cookie", "consent", "banner", "popup", "modal", "breadcrumb", "tag-list", "tags", "widget", "recommend", "paywall", "toolbar", "pagination", "pager", "skip-link", "author-box", "more-stories", "trending", "outbrain", "taboola"])
+
+fn Noise() cells.List<String> { noiseKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var signalKept cells.List<String> = cells.TextsOf(["article", "content", "entry", "post-body", "post-content", "story", "body", "text", "main", "prose", "column"])
+
+fn Signal() cells.List<String> { signalKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var blockTagsKept cells.List<String> = cells.TextsOf(["p", "div", "section", "article", "main", "blockquote", "pre", "ul", "ol", "li", "table", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "dl", "header", "hr", "tbody", "tr", "td"])
+
+fn BlockTags() cells.List<String> { blockTagsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var ellipsesKept cells.List<String> = cells.TextsOf(["…", "...", "[…]", "[...]", "(…)", "(...)"])
+
+fn Ellipses() cells.List<String> { ellipsesKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn ShortText() i32 { 400 }
+
+fn MinExtract() i32 { 140 }
+
+fn Listed(list cells.List<String>, name String) bool {
+    for s in list.Items() {
+        if s == name return true
+    }
+    return false
+}
+
+fn LabelOf(n xmldoc.Node) String {
+    const cls = cells.Or(n.Prop("class"), "")
+    const id = cells.Or(n.Prop("id"), "")
+    const role = cells.Or(n.Prop("role"), "")
+    return values.Down(cls + " " + id + " " + role)
+}
+
+fn HasAny(text String, words cells.List<String>) bool {
+    for w in words.Items() {
+        if strings.Contains(text, w) return true
+    }
+    return false
+}
+
+fn IsNoise(n xmldoc.Node) bool {
+    const name = values.Down(n.Name())
+    if name == "body" || name == "html" || name == "article" || name == "main" return false
+    const label = LabelOf(n)
+    if cells.Strip(label) == "" return false
+    if strings.Contains(label, "navigation") || strings.Contains(label, "complementary") || strings.Contains(label, "contentinfo") return true
+    return HasAny(label, Noise()) && !HasAny(label, Signal())
+}
+
+fn Hidden(n xmldoc.Node) bool {
+    if !n.Prop("hidden").IsNone() return true
+    if cells.Or(n.Prop("aria-hidden"), "") == "true" return true
+    const style = values.Replaced(values.Down(cells.Or(n.Prop("style"), "")), " ", "")
+    return strings.Contains(style, "display:none") || strings.Contains(style, "visibility:hidden")
+}
+
+fn Prune(n xmldoc.Node) void {
+    var c = n.Children()
+    while !c.IsNull() {
+        const next = c.Next()
+        if c.Kind() == xmldoc.CommentNode() {
+            c.Remove()
+        } else {
+            if c.Kind() == xmldoc.ElementNode() {
+                const name = values.Down(c.Name())
+                if Listed(Removed(), name) || Hidden(c) || IsNoise(c) {
+                    c.Remove()
+                } else {
+                    Prune(c)
+                }
+            }
+        }
+        c = next
+    }
+}
+
+fn Squeeze(raw String) String {
+    const sb = cells.NewWriter()
+    var space = false
+    var ch u32 = 0
+    var i = 0
+    while cells.NextChar(raw, &i, &ch) {
+        if ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 0xA0 {
+            space = true
+            continue
+        }
+        if space && sb.Len() > 0 {
+            sb.AppendChar(32)
+        }
+        space = false
+        sb.AppendChar(ch)
+    }
+    return sb.Text()
+}
+
+fn TextLength(n xmldoc.Node) i32 {
+    const found = n.Content()
+    return cells.CharCount(Squeeze(strings.Copy(found) if !false else ""))
+}
+
+fn LinkLength(n xmldoc.Node) i32 {
+    var total = 0
+    var c = n.Children()
+    while !c.IsNull() {
+        if c.Kind() != xmldoc.ElementNode() {
+            c = c.Next()
+            continue
+        }
+        if values.Down(c.Name()) == "a" {
+            total += TextLength(c)
+        } else {
+            total += LinkLength(c)
+        }
+        c = c.Next()
+    }
+    return total
+}
+
+fn LinkDensity(n xmldoc.Node) f64 {
+    const len = TextLength(n)
+    if len == 0 return 0.0
+    return numeric.Min(1.0, f64.From(LinkLength(n)) / f64.From(len))
+}
+
+fn HasBlockChild(n xmldoc.Node) bool {
+    var c = n.Children()
+    while !c.IsNull() {
+        if c.Kind() == xmldoc.ElementNode() && Listed(BlockTags(), values.Down(c.Name())) return true
+        c = c.Next()
+    }
+    return false
+}
+
+fn CountTags(n xmldoc.Node) i32 {
+    var total = 0
+    var c = n.Children()
+    while !c.IsNull() {
+        if c.Kind() != xmldoc.ElementNode() {
+            c = c.Next()
+            continue
+        }
+        total += 1 + CountTags(c)
+        c = c.Next()
+    }
+    return total
+}
+
+fn IsParagraph(n xmldoc.Node) bool {
+    const name = values.Down(n.Name())
+    if name == "p" || name == "pre" || name == "td" || name == "blockquote" return true
+    if name == "div" || name == "section" return !HasBlockChild(n)
+    return false
+}
+
+fn ScoreParagraphs(n xmldoc.Node, scorer Scorer) void {
+    var c = n.Children()
+    while !c.IsNull() {
+        if c.Kind() != xmldoc.ElementNode() {
+            c = c.Next()
+            continue
+        }
+        if IsParagraph(c) {
+            const found = c.Content()
+            const text = Squeeze(strings.Copy(found) if !false else "")
+            const len = cells.CharCount(text)
+            if len >= 25 {
+                var points = 1.0
+                var ch u32 = 0
+                var i = 0
+                while cells.NextChar(text, &i, &ch) {
+                    if ch == 44 || ch == 0xFF0C || ch == 0x060C {
+                        points = points + 1.0
+                    }
+                }
+                points += numeric.Min(f64.From(len / 100), 3.0)
+                const density = LinkDensity(c)
+                points *= 1.0 - density
+                var up = c.Parent()
+                var share = 1.0
+                var level = 0
+                while level < 3 && !up.IsNull() && up.Kind() == xmldoc.ElementNode() {
+                    const held = scorer.GetOrAdd(up)
+                    held.SetScore(held.Score() + points * share)
+                    share = 0.5 if level == 0 else share / 1.5
+                    up = up.Parent()
+                    level += 1
+                }
+            }
+            c = c.Next()
+            continue
+        }
+        ScoreParagraphs(c, scorer)
+        c = c.Next()
+    }
+}
+
+fn Best(scorer Scorer) Candidate {
+    var top = NoCandidate()
+    for c in scorer.Order().Items() {
+        const tags = f64.From(CountTags(c.Node()) + 1)
+        const text = f64.From(TextLength(c.Node()))
+        const densityBonus = numeric.Min(text / tags / 60.0, 1.0)
+        c.SetScore(c.Score() * (1.0 - LinkDensity(c.Node())) * (0.75 + 0.25 * densityBonus))
+        if top.IsNull() || c.Score() > top.Score() {
+            top = c.Clone()
+        }
+    }
+    return top
+}
+
+fn Promote(top Candidate, scorer Scorer) xmldoc.Node {
+    const node = top.Node()
+    const parent = node.Parent()
+    var rivals = 0
+    if !parent.IsNull() && parent.Kind() == xmldoc.ElementNode() {
+        var s = parent.Children()
+        while !s.IsNull() {
+            if s.Same(node) || s.Kind() != xmldoc.ElementNode() {
+                s = s.Next()
+                continue
+            }
+            const cand = values.ValueOr<Candidate>(scorer.Table().Get(values.LongOfU64(s.Id())), NoCandidate())
+            if !cand.IsNull() && cand.Score() >= top.Score() * 0.6 {
+                rivals += 1
+            }
+            s = s.Next()
+        }
+        const pname = values.Down(parent.Name())
+        if rivals >= 1 && pname != "body" && pname != "html" return parent
+    }
+    return node
+}
+
+fn KeepSibling(s xmldoc.Node, top Candidate, scorer Scorer) bool {
+    const name = values.Down(s.Name())
+    if name == "figure" || name == "img" || name == "picture" return true
+    const cand = values.ValueOr<Candidate>(scorer.Table().Get(values.LongOfU64(s.Id())), NoCandidate())
+    const threshold = numeric.Max(10.0, top.Score() * 0.25)
+    if !cand.IsNull() && cand.Score() >= threshold return true
+    if name == "p" {
+        const len = TextLength(s)
+        const density = LinkDensity(s)
+        if len > 80 && density < 0.25 return true
+        const found = s.Content()
+        const text = Squeeze(strings.Copy(found) if !false else "")
+        if len > 0 && len <= 80 && density == 0.0 && (strings.EndsWith(text, ".") || strings.EndsWith(text, "!") || strings.EndsWith(text, "?")) return true
+    }
+    return false
+}
+
+fn HasMedia(n xmldoc.Node) bool {
+    var c = n.Children()
+    while !c.IsNull() {
+        if c.Kind() != xmldoc.ElementNode() {
+            c = c.Next()
+            continue
+        }
+        const name = values.Down(c.Name())
+        if name == "img" || name == "picture" || name == "video" || name == "iframe" || name == "pre" return true
+        if HasMedia(c) return true
+        c = c.Next()
+    }
+    return false
+}
+
+fn DropTitle(n xmldoc.Node, title String) void {
+    var c = n.Children()
+    while !c.IsNull() {
+        const next = c.Next()
+        if c.Kind() == xmldoc.ElementNode() {
+            const name = values.Down(c.Name())
+            if cells.Length(name) == 2 && cells.ByteAt(name, 0) == 104 && i32.From(values.SmallOfU8(cells.ByteAt(name, 1))) >= 49 && i32.From(values.SmallOfU8(cells.ByteAt(name, 1))) <= 51 {
+                const found = c.Content()
+                if platform.CaseFold(Squeeze(strings.Copy(found) if !false else "")) == title {
+                    c.Remove()
+                    return
+                }
+            } else {
+                DropTitle(c, title)
+            }
+        }
+        c = next
+    }
+}
+
+fn Tidy(n xmldoc.Node) void {
+    var c = n.Children()
+    while !c.IsNull() {
+        const next = c.Next()
+        if c.Kind() == xmldoc.ElementNode() {
+            const name = values.Down(c.Name())
+            var drop = false
+            if IsNoise(c) {
+                drop = true
+            } else {
+                if name == "ul" || name == "ol" || name == "div" || name == "section" || name == "table" || name == "dl" {
+                    const len = TextLength(c)
+                    const density = LinkDensity(c)
+                    const media = HasMedia(c)
+                    if !media && density > 0.5 && len < 600 {
+                        drop = true
+                    } else {
+                        if !media && len < 25 && (name == "div" || name == "section") {
+                            drop = true
+                        }
+                    }
+                }
+            }
+            if drop {
+                c.Remove()
+            } else {
+                Tidy(c)
+            }
+        }
+        c = next
+    }
+}
+
+fn Dump(doc xmldoc.Document, n xmldoc.Node) String {
+    const buf = cells.NewWriter()
+    buf.Append(n.Dump(0, 0 != 0))
+    buf.Text()
+}
+
+fn FindBody(n xmldoc.Node) xmldoc.Node {
+    var c = n
+    while !c.IsNull() {
+        if c.Kind() != xmldoc.ElementNode() {
+            c = c.Next()
+            continue
+        }
+        if values.Down(c.Name()) == "body" return c
+        const inner = FindBody(c.Children())
+        if !inner.IsNull() return inner
+        c = c.Next()
+    }
+    return xmldoc.NoNode()
+}
+
+fn Article(html String, title String) String {
+    if cells.Strip(html) == "" return ""
+    const doc = xmldoc.ParseHtml(html, ((1 | 32) | 64) | 2048)
+    if doc.IsNull() return ""
+    var result = ""
+    const root = doc.Root()
+    var body = FindBody(root) if !root.IsNull() else xmldoc.NoNode()
+    if body.IsNull() {
+        body = root
+    }
+    if !body.IsNull() {
+        Prune(body)
+        const scorer = NewScorer()
+        ScoreParagraphs(body, scorer)
+        const top = Best(scorer)
+        if !top.IsNull() && top.Score() > 0.0 {
+            const chosen = Promote(top, scorer)
+            const wanted = platform.CaseFold(Squeeze(title))
+            if wanted != "" && !chosen.Parent().IsNull() {
+                DropTitle(chosen.Parent(), wanted)
+            }
+            const parts = cells.NewWriterWith("<div>")
+            const parent = chosen.Parent()
+            if !parent.IsNull() && parent.Kind() == xmldoc.ElementNode() && !parent.Same(body.Parent()) {
+                var s = parent.Children()
+                while !s.IsNull() {
+                    if s.Kind() != xmldoc.ElementNode() {
+                        s = s.Next()
+                        continue
+                    }
+                    if s.Same(chosen) || KeepSibling(s, top, scorer) {
+                        Tidy(s)
+                        parts.Append(Dump(doc, s))
+                    }
+                    s = s.Next()
+                }
+            } else {
+                Tidy(chosen)
+                parts.Append(Dump(doc, chosen))
+            }
+            parts.Append("</div>")
+            if cells.CharCount(PlainText(parts.Text())) >= MinExtract() {
+                result = parts.Text()
+            }
+        }
+    }
+    return result
+}
+
+fn IsTruncated(content String) bool {
+    const text = cells.Strip(PlainText(content))
+    if cells.CharCount(text) < ShortText() return true
+    const tailStart = cells.CharOffset(text, numeric.MaxInt(0, cells.CharCount(text) - 48))
+    const tail = cells.Substring(text, tailStart, -1)
+    for e in Ellipses().Items() {
+        if strings.EndsWith(text, e) return true
+        const at = values.LastIndexOf(tail, e, 0)
+        if at >= 0 {
+            const after = cells.Strip(cells.Substring(tail, at + cells.Length(e), -1))
+            if cells.Split(after, " ", 0).Size() <= 4 return true
+        }
+    }
+    return false
+}
+
+fn Improves(extracted String, feedContent String) bool {
+    const ext = cells.CharCount(PlainText(extracted))
+    const orig = cells.CharCount(PlainText(feedContent))
+    return ext >= MinExtract() && ext > orig + orig / 5 + 40
+}
+
+fn CharsetOf(contentType String, head String) String {
+    const ct = values.Down(contentType)
+    var at = cells.IndexOf(ct, "charset=", 0)
+    if at >= 0 return values.Replaced(values.Replaced(cells.Strip(cells.Split(cells.Substring(ct, at + 8, -1), ";", 0).At(0)), "\"", ""), "'", "")
+    const h = values.Down(head)
+    at = cells.IndexOf(h, "charset=", 0)
+    if at < 0 return ""
+    var rest = cells.Strip(cells.Substring(h, at + 8, -1))
+    if strings.StartsWith(rest, "\"") || strings.StartsWith(rest, "'") {
+        rest = cells.Substring(rest, 1, -1)
+    }
+    const sb = cells.NewWriter()
+    for i in range(0, cells.Length(rest), 1) {
+        const ch = cells.ByteAt(rest, i)
+        if cells.IsAlphanumeric(values.UintOfI8(values.SmallOfU8(ch))) || ch == 45 || ch == 95 || ch == 58 {
+            sb.Append(values.ByteText(ch))
+        } else {
+            break
+        }
+    }
+    return sb.Text()
+}
+
+fn Decode(bytes values.Octets, contentType String) String {
+    const text = bytes.Text()
+    const head = cells.Substring(text, 0, 4096) if cells.Length(text) > 4096 else strings.Copy(text)
+    var charset = CharsetOf(contentType, head)
+    if charset == "" || charset == "utf-8" || charset == "utf8" {
+        if isUtf8(bytes) return text
+        charset = "windows-1252"
+    }
+    const converted = platform.Convert(bytes, "UTF-8", charset) else { return text }
+    converted.Text()
+}
+
+fn isUtf8(bytes values.Octets) bool {
+    const valid = platform.Convert(bytes, "UTF-8", "UTF-8") else { return false }
+    discard valid
+    true
+}

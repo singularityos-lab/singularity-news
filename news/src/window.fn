@@ -1,0 +1,1739 @@
+package news
+
+import gvariant
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.services
+import sinty.streams
+import sinty.values
+import sit
+import sit.gio
+import std.format
+import std.text as strings
+import texts
+
+enum fullState {
+    None
+    Loading
+    Shown
+    Failed
+}
+
+struct newsWindowData {
+    current Article
+    source String
+    query String
+    shown cells.List<Article>
+    showMuted bool
+    mutedHidden i32
+    mutedDimmed i32
+    saving bool
+    rebuilding bool
+    full fullState
+    fullCancel streams.Cancellable
+    revealed cells.Set<String>
+    fullChoice cells.Map<String, bool>
+    savedCache cells.Map<String, Article>
+    rows cells.Map<String, sinty.SidebarRow>
+    badges cells.Map<String, sit.Label>
+    watched cells.Map<String, u64>
+    feedIndex cells.Map<String, Feed>
+    lines cells.Map<i64, ArticleRow>
+    rebuildId u32
+    tickId u32
+    statusClearId u32
+    bubbles Option<newsBubbles>
+}
+
+struct newsBubbles {
+    search sinty.SearchBubble
+    add sit.Button
+    refresh sit.Button
+    readAll sit.Button
+    unread sit.Button
+    star sit.Button
+    save sit.Button
+    browser sit.Button
+}
+
+struct newsWindowParts {
+    base sinty.AppWindow
+    sidebar sinty.AppSidebar
+    stack sit.Stack
+    welcome sinty.WelcomePage
+    listStack sit.Stack
+    listEmpty sit.Box
+    model sit.ListStore
+    selection sit.SingleSelection
+    factory sit.SignalListItemFactory
+    list sit.ListView
+    statusLabel sit.Label
+    mutedBar sit.Box
+    mutedLabel sit.Label
+    mutedToggle sit.Button
+    mutedManage sit.Button
+    articleStack sit.Stack
+    articleNone sinty.WelcomePage
+    articleScroll sit.ScrolledWindow
+}
+
+/// The News window: sources at the side, the list of articles and the article that is open.
+struct NewsWindow implements cells.Handle<NewsWindow> {
+    parts Option<newsWindowParts>
+    article ArticleView
+    app NewsApp
+    cell cells.Cell<newsWindowData>
+
+    fn Clone(self) NewsWindow { NewsWindow { parts = self.parts article = self.article.Clone() app = self.app.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other NewsWindow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn ui(self) newsWindowParts { values.Must(self.parts) }
+
+    fn Base(self) sinty.AppWindow { self.ui().base }
+
+    fn Window(self) sit.Window { self.ui().base.Window }
+
+    fn store(self) Store { self.app.Store() }
+
+    fn refresher(self) Refresher { self.app.Refresher() }
+
+    fn saved(self) SavedStore { self.app.Saved() }
+
+    fn bubbles(self) newsBubbles { cells.Read(self.cell, fn(data newsWindowData) newsBubbles { values.Must(data.bubbles) }) }
+
+    fn search(self) sinty.SearchBubble { self.bubbles().search }
+
+    fn current(self) Article { cells.Read(self.cell, fn(data newsWindowData) Article { data.current.Clone() }) }
+
+    fn setCurrent(self, value Article) void { self.cell.Edit(fn(&data newsWindowData) void capture(value) { data.current = value.Clone() }) }
+
+    fn source(self) String { cells.Read(self.cell, fn(data newsWindowData) String { strings.Copy(data.source) }) }
+
+    fn setSource(self, value String) void { self.cell.Edit(fn(&data newsWindowData) void capture(value) { data.source = strings.Copy(value) }) }
+
+    fn query(self) String { cells.Read(self.cell, fn(data newsWindowData) String { strings.Copy(data.query) }) }
+
+    fn setQuery(self, value String) void { self.cell.Edit(fn(&data newsWindowData) void capture(value) { data.query = strings.Copy(value) }) }
+
+    fn shown(self) cells.List<Article> { cells.Read(self.cell, fn(data newsWindowData) cells.List<Article> { data.shown.Clone() }) }
+
+    fn shownAt(self, position u32) Article {
+        const shown = self.shown()
+        if position >= values.UintOfI32(shown.Size()) return NoArticle()
+        shown.At(values.IntOfU32(position))
+    }
+
+    fn showMuted(self) bool { cells.Read(self.cell, fn(data newsWindowData) bool { data.showMuted }) }
+
+    fn saving(self) bool { cells.Read(self.cell, fn(data newsWindowData) bool { data.saving }) }
+
+    fn setSaving(self, value bool) void { self.cell.Edit(fn(&data newsWindowData) void capture(value) { data.saving = value }) }
+
+    fn full(self) fullState { cells.Read(self.cell, fn(data newsWindowData) fullState { data.full }) }
+
+    fn setFull(self, value fullState) void { self.cell.Edit(fn(&data newsWindowData) void capture(value) { data.full = value }) }
+
+    fn setFullCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data newsWindowData) void capture(value) { data.fullCancel = value.Clone() }) }
+
+    fn revealed(self) cells.Set<String> { cells.Read(self.cell, fn(data newsWindowData) cells.Set<String> { data.revealed.Clone() }) }
+
+    fn fullChoice(self) cells.Map<String, bool> { cells.Read(self.cell, fn(data newsWindowData) cells.Map<String, bool> { data.fullChoice.Clone() }) }
+
+    fn savedCache(self) cells.Map<String, Article> { cells.Read(self.cell, fn(data newsWindowData) cells.Map<String, Article> { data.savedCache.Clone() }) }
+
+    fn rows(self) cells.Map<String, sinty.SidebarRow> { cells.Read(self.cell, fn(data newsWindowData) cells.Map<String, sinty.SidebarRow> { data.rows.Clone() }) }
+
+    fn badges(self) cells.Map<String, sit.Label> { cells.Read(self.cell, fn(data newsWindowData) cells.Map<String, sit.Label> { data.badges.Clone() }) }
+
+    fn watched(self) cells.Map<String, u64> { cells.Read(self.cell, fn(data newsWindowData) cells.Map<String, u64> { data.watched.Clone() }) }
+
+    fn feedIndex(self) cells.Map<String, Feed> { cells.Read(self.cell, fn(data newsWindowData) cells.Map<String, Feed> { data.feedIndex.Clone() }) }
+
+    fn lines(self) cells.Map<i64, ArticleRow> { cells.Read(self.cell, fn(data newsWindowData) cells.Map<i64, ArticleRow> { data.lines.Clone() }) }
+
+    fn feedOf(self, id String) Feed {
+        match self.feedIndex().Get(id) {
+            Some(found): found
+            None: NoFeed()
+        }
+    }
+
+    fn hasFeeds(self) bool { self.store().Feeds().Size() > 0 }
+
+    fn lineOf(self, item sit.ListItem) ArticleRow {
+        const child = item.GetChild() else { return NoArticleRow() }
+        match self.lines().Get(widgetNumber(child.Id())) {
+            Some(found): found
+            None: NoArticleRow()
+        }
+    }
+
+    fn connectList(self) void {
+        const ui = self.ui()
+        const chosen = self.Clone()
+        discard ui.selection.OnSelectedNotify(fn() void capture($chosen) {
+            if cells.Read(chosen.cell, fn(data newsWindowData) bool { data.rebuilding }) return
+            chosen.showArticle(chosen.shownAt(chosen.ui().selection.GetSelected()))
+        })
+        const setup = self.Clone()
+        discard ui.factory.OnSetup(fn(item sit.ListItem) void capture($setup) {
+            const row = NewArticleRow()
+            setup.lines().Set(widgetNumber(row.base().Id()), row.Clone())
+            item.SetChild(row.base())
+        })
+        const bound = self.Clone()
+        discard ui.factory.OnBind(fn(item sit.ListItem) void capture($bound) {
+            const a = bound.shownAt(item.GetPosition())
+            const row = bound.lineOf(item)
+            if a.IsNull() || row.IsNull() return
+            const f = bound.feedOf(a.FeedId())
+            row.Bind(a, a.SourceName() if f.IsNull() else f.DisplayTitle())
+        })
+        const unbound = self.Clone()
+        discard ui.factory.OnUnbind(fn(item sit.ListItem) void capture($unbound) {
+            const row = unbound.lineOf(item)
+            if !row.IsNull() { row.Unbind() }
+        })
+        const dropped = self.Clone()
+        discard ui.factory.OnTeardown(fn(item sit.ListItem) void capture($dropped) {
+            const child = item.GetChild() else { return }
+            discard dropped.lines().Unset(widgetNumber(child.Id()))
+        })
+        const opened = self.Clone()
+        discard ui.list.OnActivate(fn(position u32) void capture($opened) {
+            const a = opened.shownAt(position)
+            if !a.IsNull() && a.Link() != "" { opened.launch(a.Link()) }
+        })
+    }
+
+    fn connectPages(self) void {
+        const ui = self.ui()
+        self.offerAddFeed(ui.welcome, i18n.Tr("Follow a website or a feed address"))
+        const importing = self.Clone()
+        ui.welcome.AddAction("folder-download", i18n.Tr("Import OPML"), i18n.Tr("Bring your subscriptions from another reader"), fn() void capture($importing) { importing.ImportOpml() })
+        self.offerRefresh(ui.articleNone)
+        self.offerAddFeed(ui.articleNone, i18n.Tr("Follow a website or a feed address"))
+        const finding = self.Clone()
+        ui.articleNone.AddAction("system-search", i18n.Tr("Search Articles"), i18n.Tr("Find an article by its words"), fn() void capture($finding) { finding.search().GrabFocusEntry() })
+        const toggled = self.Clone()
+        discard ui.mutedToggle.OnClicked(fn() void capture($toggled) { toggled.setShowMuted(!toggled.showMuted()) })
+        const managed = self.Clone()
+        discard ui.mutedManage.OnClicked(fn() void capture($managed) { managed.openMutedWords() })
+        const linked = self.Clone()
+        discard self.article.OnOpenLink(fn(address String) void capture($linked) { linked.launch(address) })
+        const noticed = self.Clone()
+        discard self.article.OnNoticeAction(fn() void capture($noticed) { noticed.onNoticeAction() })
+    }
+
+    fn offerAddFeed(self, page sinty.WelcomePage, said String) void {
+        const owner = self.Clone()
+        page.AddAction("network-workgroup", i18n.Tr("Add Feed"), said, fn() void capture($owner) { owner.AddFeed("") })
+    }
+
+    fn offerRefresh(self, page sinty.WelcomePage) void {
+        const owner = self.Clone()
+        page.AddAction("emblem-synchronizing", i18n.Tr("Refresh Feeds"), i18n.Tr("Look for new articles now"), fn() void capture($owner) { owner.RefreshAll() })
+    }
+
+    fn offerSource(self, page sinty.WelcomePage, said String) void {
+        const owner = self.Clone()
+        page.AddAction("dev.sinty.news", i18n.Tr("All Articles"), said, fn() void capture($owner) { owner.selectSource("all") })
+    }
+
+    fn bubble(self, icon String, tooltip String, $chosen fn(NewsWindow) void) sit.Button {
+        const owner = self.Clone()
+        self.Base().AddBubbleIcon(icon, tooltip, fn() void capture($owner, $chosen) { chosen(owner) })
+    }
+
+    fn addBubbles(self) void {
+        const typed = self.Clone()
+        const search = self.Base().AddBubbleSearch(i18n.Tr("Search Articles"), fn(text String) void capture($typed) {
+            const wanted = cells.Strip(text)
+            if wanted == typed.query() return
+            typed.setQuery(wanted)
+            typed.scheduleRebuild()
+        })
+        const made = newsBubbles {
+            search = search
+            add = self.bubble("list-add-symbolic", i18n.Tr("Add Feed (Ctrl+N)"), fn(owner NewsWindow) void { owner.AddFeed("") })
+            refresh = self.bubble("view-refresh-symbolic", i18n.Tr("Refresh (Ctrl+R)"), fn(owner NewsWindow) void { owner.RefreshAll() })
+            readAll = self.bubble("news-mark-read-symbolic", i18n.Tr("Mark All as Read (Ctrl+Shift+A)"), fn(owner NewsWindow) void { owner.markAllRead() })
+            unread = self.bubble("mail-unread-symbolic", i18n.Tr("Mark as Unread (M)"), fn(owner NewsWindow) void { owner.toggleRead() })
+            star = self.bubble("non-starred-symbolic", i18n.Tr("Star (S)"), fn(owner NewsWindow) void { owner.toggleStar() })
+            save = self.bubble("bookmark-new-symbolic", i18n.Tr("Save for Later (Ctrl+D)"), fn(owner NewsWindow) void { owner.toggleSaved() })
+            browser = self.bubble("web-browser-symbolic", i18n.Tr("Open in Browser (O)"), fn(owner NewsWindow) void { owner.openInBrowser() })
+        }
+        self.cell.Edit(fn(&data newsWindowData) void capture(made) { data.bubbles = .Some(made) })
+    }
+
+    fn setShowMuted(self, on bool) void {
+        self.cell.Edit(fn(&data newsWindowData) void capture(on) { data.showMuted = on })
+        self.setCommandState("show-muted", on)
+        self.rebuildList()
+    }
+
+    fn setCommandState(self, name String, on bool) void {
+        const command = self.Base().Command(name) else { return }
+        command.SetState(appcore.VariantBoolean(on).Value())
+    }
+
+    fn openMutedWords(self) void {
+        const dlg = NewMutedWordsDialog(self.app.Native(), self.app.Settings())
+        dlg.Window().SetTransientFor(self.Window())
+        dlg.Present()
+    }
+
+    fn updateMutedBar(self, hidden i32, dimmed i32) void {
+        self.cell.Edit(fn(&data newsWindowData) void capture(hidden, dimmed) {
+            data.mutedHidden = hidden
+            data.mutedDimmed = dimmed
+        })
+        const ui = self.ui()
+        if self.source() == "saved" || hidden == 0 && dimmed == 0 {
+            ui.mutedBar.SetVisible(false)
+            return
+        }
+        ui.mutedBar.SetVisible(true)
+        ui.mutedToggle.SetVisible(!self.app.MuteDims())
+        if self.app.MuteDims() {
+            ui.mutedLabel.SetLabel(i18n.Fill1(i18n.TrN("%d muted article dimmed", "%d muted articles dimmed", dimmed), format.I32(dimmed)))
+            return
+        }
+        if self.showMuted() {
+            ui.mutedLabel.SetLabel(i18n.Fill1(i18n.TrN("%d muted article shown", "%d muted articles shown", dimmed), format.I32(dimmed)))
+            ui.mutedToggle.SetLabel(i18n.Tr("Hide"))
+            return
+        }
+        ui.mutedLabel.SetLabel(i18n.Fill1(i18n.TrN("%d muted article hidden", "%d muted articles hidden", hidden), format.I32(hidden)))
+        ui.mutedToggle.SetLabel(i18n.Tr("Show"))
+    }
+
+    fn muteWord(self, a Article) String {
+        if self.revealed().Has(a.Key()) return ""
+        const r = self.app.Mute().Match(a)
+        "" if r.IsNull() else r.Pattern()
+    }
+
+    fn savedArticle(self, s SavedArticle) Article {
+        match self.savedCache().Get(s.Key()) {
+            Some(known): { return known }
+            None: {}
+        }
+        const a = self.saved().ToArticle(s)
+        self.savedCache().Set(s.Key(), a.Clone())
+        a
+    }
+
+    fn launch(self, address String) void { launchFrom(self.Window(), address) }
+
+    fn syncStack(self) void {
+        const has = self.hasFeeds()
+        self.ui().stack.SetVisibleChildName("main" if has else "welcome")
+        self.Base().SetSidebarVisible(has)
+        self.syncBubbles()
+    }
+
+    fn syncBubbles(self) void {
+        const reading = self.hasFeeds()
+        const running = self.refresher().Running()
+        const current = self.current()
+        const has = reading && !current.IsNull()
+        const copy = has && current.FeedId() == SavedStoreFeedId()
+        const linked = has && current.Link() != ""
+        const saving = self.saving()
+        const b = self.bubbles()
+        b.search.Root.SetVisible(reading)
+        b.add.SetVisible(reading)
+        b.refresh.SetVisible(reading)
+        b.readAll.SetVisible(reading)
+        b.refresh.SetSensitive(!running)
+        b.unread.SetVisible(has && !copy)
+        b.star.SetVisible(has && !copy)
+        b.save.SetVisible(has)
+        b.save.SetSensitive(!saving)
+        b.browser.SetVisible(linked)
+        if !current.IsNull() { self.syncArticleBubbles(b, current) }
+        const base = self.Base()
+        for name in ["export", "find", "next", "previous", "sidebar", "mark-all-read", "show-saved"] { base.EnableCommand(name, reading) }
+        base.EnableCommand("refresh", reading && !running)
+        base.EnableCommand("toggle-read", has && !copy)
+        base.EnableCommand("toggle-star", has && !copy)
+        base.EnableCommand("save-later", has && !saving)
+        base.EnableCommand("open-browser", linked)
+        base.EnableCommand("share", linked)
+        base.EnableCommand("full-article", linked && !copy)
+    }
+
+    fn syncArticleBubbles(self, b newsBubbles, current Article) void {
+        const kept = self.saved().IsSaved(savedKey(current))
+        b.save.SetIconName("user-bookmarks-symbolic" if kept else "bookmark-new-symbolic")
+        b.save.SetTooltipText(i18n.Tr("Remove from Saved (Ctrl+D)") if kept else i18n.Tr("Save for Later (Ctrl+D)"))
+        const unread = current.Unread()
+        b.unread.SetIconName("mail-read-symbolic" if unread else "mail-unread-symbolic")
+        b.unread.SetTooltipText(i18n.Tr("Mark as Read (M)") if unread else i18n.Tr("Mark as Unread (M)"))
+        const starred = current.Starred()
+        b.star.SetIconName("starred-symbolic" if starred else "non-starred-symbolic")
+        b.star.SetTooltipText(i18n.Tr("Remove Star (S)") if starred else i18n.Tr("Star (S)"))
+    }
+
+    fn addSourceRow(self, id String, icon String, title String, nested bool) void {
+        const row = sinty.NewSidebarRow(icon, title)
+        if nested { row.Button.AddCssClass("news-sidebar-nested") }
+        const badge = sit.NewLabel("")
+        badge.AddCssClass("news-count")
+        row.AddSuffix(badge)
+        const owner = self.Clone()
+        const wanted = strings.Copy(id)
+        discard row.Button.OnClicked(fn() void capture($owner, $wanted) { owner.selectSource(wanted) })
+        self.rows().Set(strings.Copy(id), row)
+        self.badges().Set(strings.Copy(id), badge)
+        if strings.StartsWith(id, "feed:") || strings.StartsWith(id, "folder:") { self.addSourceMenu(row, id) }
+        self.ui().sidebar.Content.Append(row.Button)
+    }
+
+    fn addSourceMenu(self, row sinty.SidebarRow, id String) void {
+        const click = sit.NewGestureClick()
+        click.SetButton(3)
+        const owner = self.Clone()
+        const wanted = strings.Copy(id)
+        discard click.OnPressed(fn(presses i32, x f64, y f64) void capture(click, row, $owner, $wanted) {
+            discard presses
+            discard click.SetState(.Claimed)
+            if strings.StartsWith(wanted, "folder:") {
+                owner.folderMenu(row.Button.AsWidget(), cells.Substring(wanted, 7, -1), x, y)
+                return
+            }
+            const f = owner.store().Feed(cells.Substring(wanted, 5, -1))
+            if !f.IsNull() { owner.feedMenu(row.Button.AsWidget(), f, x, y) }
+        })
+        row.Button.AddController(click)
+    }
+
+    fn watchFeeds(self) void {
+        const index = self.feedIndex()
+        const watched = self.watched()
+        index.Clear()
+        for f in self.store().Feeds().Items() {
+            index.Set(f.IdValue(), f.Clone())
+            if watched.Has(f.IdValue()) continue
+            const owner = self.Clone()
+            const id = f.IdValue()
+            watched.Set(f.IdValue(), f.OnChanged(fn() void capture($owner, $id) { owner.syncFeedRow(id) }))
+        }
+    }
+
+    fn rebuildSidebar(self) void {
+        const content = self.ui().sidebar.Content
+        sinty.ClearBox(content)
+        self.rows().Clear()
+        self.badges().Clear()
+        self.watchFeeds()
+        self.addSourceRow("all", "news-feed-symbolic", i18n.Tr("All Articles"), false)
+        self.addSourceRow("unread", "mail-unread-symbolic", i18n.Tr("Unread"), false)
+        self.addSourceRow("starred", "starred-symbolic", i18n.Tr("Starred"), false)
+        self.addSourceRow("saved", "user-bookmarks-symbolic", i18n.Tr("Saved"), false)
+        const sorted = cells.Handles<Feed>()
+        sorted.AddAll(self.store().Feeds())
+        sorted.Sort(fn(a Feed, b Feed) i32 { values.Collate(a.DisplayTitle(), b.DisplayTitle()) })
+        const folders = cells.Texts()
+        folders.AddAll(self.store().Folders())
+        folders.Sort(fn(a String, b String) i32 { values.Collate(a, b) })
+        var loose = false
+        for f in sorted.Items() {
+            if f.Folder() == "" { loose = true }
+        }
+        if loose || folders.Size() > 0 { content.Append(sinty.NewSidebarSectionLabel(i18n.Tr("Feeds"))) }
+        self.addFeedRows(sorted, "", false)
+        for name in folders.Items() {
+            self.addSourceRow("folder:" + name, "folder-symbolic", name, false)
+            self.addFeedRows(sorted, name, true)
+        }
+        if !self.rows().Has(self.source()) { self.setSource("all") }
+        self.markActiveRow()
+        self.updateBadges()
+    }
+
+    fn addFeedRows(self, feeds cells.List<Feed>, folder String, nested bool) void {
+        for f in feeds.Items() {
+            if f.Folder() != folder continue
+            self.addSourceRow("feed:" + f.IdValue(), "news-feed-symbolic", f.DisplayTitle(), nested)
+            self.syncFeedRow(f.IdValue())
+        }
+    }
+
+    fn markActiveRow(self) void {
+        const rows = self.rows()
+        const source = self.source()
+        for key in rows.Keys().Items() { rows.At(key).SetActive(key == source) }
+    }
+
+    fn syncFeedRow(self, id String) void {
+        const f = self.feedOf(id)
+        const row = self.rows().Get("feed:" + id) else { return }
+        if f.IsNull() return
+        const icon = "view-refresh-symbolic" if f.Busy() else ("dialog-warning-symbolic" if f.Error() != "" else "news-feed-symbolic")
+        const said = i18n.Tr("Updating…") if f.Busy() else (f.Error() if f.Error() != "" else f.Url())
+        row.UpdateIconName(icon)
+        row.Button.SetTooltipText(said)
+        if self.source() == "feed:" + id && self.listIsEmpty() { self.updateEmpty() }
+    }
+
+    fn listIsEmpty(self) bool { self.ui().listStack.GetVisibleChildName() == "empty" }
+
+    fn updateBadges(self) void {
+        const store = self.store()
+        const counts = cells.TextMap<i32>(fn(value i32) i32 { value })
+        for f in store.Feeds().Items() {
+            const folder = f.Folder()
+            if folder != "" {
+                const before = counts.At(folder) if counts.Has(folder) else 0
+                counts.Set(strings.Copy(folder), before + f.Unread())
+            }
+            self.setBadge("feed:" + f.IdValue(), f.Unread())
+        }
+        for name in store.Folders().Items() { self.setBadge("folder:" + name, counts.At(name) if counts.Has(name) else 0) }
+        const total = store.TotalUnread()
+        self.setBadge("all", total)
+        self.setBadge("unread", total)
+        self.setBadge("starred", store.TotalStarred())
+        self.setBadge("saved", self.saved().Items().Size())
+        self.syncBubbles()
+    }
+
+    fn setBadge(self, id String, count i32) void {
+        const badge = self.badges().Get(id) else { return }
+        badge.SetLabel("9999+" if count > 9999 else format.I32(count))
+        badge.SetVisible(count > 0)
+    }
+
+    fn selectSource(self, id String) void {
+        const wasSaved = self.source() == "saved"
+        self.setSource(id)
+        self.markActiveRow()
+        self.setCurrent(NoArticle())
+        self.rebuildList()
+        self.showArticle(NoArticle())
+        if id == "saved" {
+            self.showSavedUsage()
+            return
+        }
+        if wasSaved { self.showStatus("", false) }
+    }
+
+    fn inSource(self, a Article, current Article, source String) bool {
+        if a.Same(current) return true
+        const unreadOnly = self.store().UnreadOnly()
+        if source == "all" return !unreadOnly || a.Unread()
+        if source == "unread" return a.Unread()
+        if source == "starred" return a.Starred()
+        if unreadOnly && !a.Unread() return false
+        if strings.StartsWith(source, "feed:") return a.FeedId() == cells.Substring(source, 5, -1)
+        if strings.StartsWith(source, "folder:") {
+            const f = self.feedOf(a.FeedId())
+            return !f.IsNull() && f.Folder() == cells.Substring(source, 7, -1)
+        }
+        true
+    }
+
+    fn scheduleRebuild(self) void {
+        if cells.Read(self.cell, fn(data newsWindowData) bool { data.rebuildId != 0 }) return
+        const owner = self.Clone()
+        const id = sit.AddTimeout(0, 120, fn() bool capture($owner) {
+            owner.cell.Edit(fn(&data newsWindowData) void { data.rebuildId = 0 })
+            owner.rebuildList()
+            false
+        })
+        self.cell.Edit(fn(&data newsWindowData) void capture(id) { data.rebuildId = id })
+    }
+
+    fn cancelRebuild(self) void {
+        const id = cells.Read(self.cell, fn(data newsWindowData) u32 { data.rebuildId })
+        if id == 0 return
+        discard sit.RemoveSource(id)
+        self.cell.Edit(fn(&data newsWindowData) void { data.rebuildId = 0 })
+    }
+
+    fn savedItems(self) cells.List<Article> {
+        const items = cells.Handles<Article>()
+        const alive = cells.TextSet()
+        const query = self.query()
+        for s in self.saved().Sorted().Items() {
+            discard alive.Add(s.Key())
+            const a = self.savedArticle(s)
+            if a.Matches(query) { items.Add($a) }
+        }
+        const cache = self.savedCache()
+        for key in cache.Keys().Items() {
+            if !alive.Has(key) { discard cache.Unset(key) }
+        }
+        self.updateMutedBar(0, 0)
+        items
+    }
+
+    fn sourceItems(self) cells.List<Article> {
+        const items = cells.Handles<Article>()
+        const index = self.feedIndex()
+        const current = self.current()
+        const source = self.source()
+        const query = self.query()
+        const hides = !self.app.MuteDims() && !self.showMuted()
+        var hidden = 0
+        var dimmed = 0
+        for a in self.store().Articles().Values().Items() {
+            if !index.Has(a.FeedId()) || !self.inSource(a, current, source) || !a.Matches(query) continue
+            const word = "" if a.Same(current) else self.muteWord(a)
+            if word != "" && hides {
+                hidden += 1
+                continue
+            }
+            if word != "" { dimmed += 1 }
+            if a.Muted() != word { a.SetMuted(word) }
+            items.Add(a.Clone())
+        }
+        items.Sort(fn(a Article, b Article) i32 {
+            const first = a.Published()
+            const second = b.Published()
+            if first != second return if first > second { -1 } else { 1 }
+            strings.Compare(a.Title(), b.Title())
+        })
+        self.updateMutedBar(hidden, dimmed)
+        items
+    }
+
+    fn rebuildList(self) void {
+        self.cancelRebuild()
+        const ui = self.ui()
+        const items = self.savedItems() if self.source() == "saved" else self.sourceItems()
+        const count = items.Size()
+        const current = self.current()
+        var keep = sit.InvalidListPosition()
+        for i in range(0, count, 1) {
+            if items.At(i).Same(current) { keep = values.UintOfI32(i) }
+        }
+        self.cell.Edit(fn(&data newsWindowData) void capture(items) {
+            data.shown = items.Clone()
+            data.rebuilding = true
+        })
+        ui.model.SpliceWith(0, ui.model.GetNItems(), values.UintOfI32(count), fn(position u32) sit.ModelItem capture(items) { .Key(items.At(values.IntOfU32(position)).Id()) })
+        ui.selection.SetSelected(keep)
+        self.cell.Edit(fn(&data newsWindowData) void { data.rebuilding = false })
+        if keep == sit.InvalidListPosition() && !current.IsNull() { self.showArticle(NoArticle()) }
+        const fromSkeleton = self.listIsEmpty() && self.showsSkeleton()
+        ui.listStack.SetVisibleChildName("list" if count > 0 else "empty")
+        if fromSkeleton && count > 0 { self.fadeListIn() }
+        if self.current().IsNull() { ui.articleStack.SetVisibleChildName("none" if count > 0 else "blank") }
+        if self.source() == "saved" { self.showSavedUsage() }
+        if count == 0 { self.updateEmpty() }
+    }
+
+    fn showsSkeleton(self) bool {
+        const shown = self.ui().listEmpty.GetFirstChild() else { return false }
+        shown.HasCssClass("news-skeleton")
+    }
+
+    fn fadeListIn(self) void {
+        const page = self.ui().listStack.GetVisibleChild() else { return }
+        page.SetOpacity(0.0)
+        discard sinty.Tween(sinty.WidgetProperties(page), "opacity", 1.0, sinty.DurationMs(.Medium), .Enter)
+    }
+
+    fn updateEmpty(self) void {
+        const listEmpty = self.ui().listEmpty
+        sinty.ClearBox(listEmpty)
+        listEmpty.Append(self.buildEmpty())
+    }
+
+    fn buildEmpty(self) sit.WidgetRef {
+        if self.query() != "" {
+            const clear = pill(i18n.Tr("Clear Search"), true)
+            const owner = self.Clone()
+            discard clear.OnClicked(fn() void capture($owner) { owner.search().Clear() })
+            return statusEmpty("system-search", i18n.Tr("No Results"), i18n.Tr("No matching articles."), clear)
+        }
+        const source = self.source()
+        if strings.StartsWith(source, "feed:") {
+            const f = self.feedOf(cells.Substring(source, 5, -1))
+            if !f.IsNull() && f.Error() != "" {
+                const retry = pill(i18n.Tr("Try Again"), false)
+                const owner = self.Clone()
+                const failed = f.Clone()
+                discard retry.OnClicked(fn() void capture($owner, $failed) { owner.refreshFeeds(single(failed)) })
+                return statusEmpty("network-error", i18n.Tr("Can't Update This Feed"), f.Error(), retry)
+            }
+            if !f.IsNull() && (f.Busy() || f.LastChecked() == 0) return loadingSkeleton(i18n.Fill1(i18n.Tr("Updating %s."), f.DisplayTitle()))
+        }
+        if self.refresher().Running() && self.store().Articles().Size() == 0 return loadingSkeleton(i18n.Tr("Updating feeds."))
+        self.buildEmptyPage(source).Root.AsWidget()
+    }
+
+    fn buildEmptyPage(self, source String) sinty.WelcomePage {
+        if source == "saved" {
+            const wp = welcomeEmpty("user-bookmarks", i18n.Tr("No Saved Articles"), i18n.Tr("No saved articles. Ctrl+D saves one for offline reading."))
+            self.offerSource(wp, i18n.Tr("Pick something to save for later"))
+            return wp
+        }
+        if source == "unread" {
+            const wp = welcomeEmpty("dev.sinty.news", i18n.Tr("All Caught Up"), i18n.Tr("There are no unread articles."))
+            self.offerRefresh(wp)
+            self.offerAddFeed(wp, i18n.Tr("Follow another website"))
+            return wp
+        }
+        if source == "starred" {
+            const wp = welcomeEmpty("dev.sinty.news", i18n.Tr("No Starred Articles"), "")
+            self.offerSource(wp, i18n.Tr("Pick something to star"))
+            return wp
+        }
+        if self.store().UnreadOnly() {
+            const wp = welcomeEmpty("dev.sinty.news", i18n.Tr("All Caught Up"), i18n.Tr("There are no unread articles here."))
+            const owner = self.Clone()
+            wp.AddAction("text-html", i18n.Tr("Show Read Articles"), i18n.Tr("Turn off Show Only Unread"), fn() void capture($owner) { owner.Base().RunCommand("unread-only") })
+            self.offerRefresh(wp)
+            return wp
+        }
+        const wp = welcomeEmpty("dev.sinty.news", i18n.Tr("No Articles"), i18n.Tr("No articles yet."))
+        self.offerRefresh(wp)
+        self.offerAddFeed(wp, i18n.Tr("Follow another website"))
+        wp
+    }
+
+    fn wantsFull(self, a Article, f Feed) bool {
+        if a.Link() == "" || a.FeedId() == SavedStoreFeedId() return false
+        match self.fullChoice().Get(a.Key()) {
+            Some(chosen): { return chosen }
+            None: {}
+        }
+        const mode = "auto" if f.IsNull() else f.FullText()
+        if mode == "always" return true
+        if mode == "never" return false
+        IsTruncated(a.Content())
+    }
+
+    fn acceptFull(self, a Article, f Feed, html String) bool {
+        match self.fullChoice().Get(a.Key()) {
+            Some(chosen): {
+                if chosen return true
+            }
+            None: {}
+        }
+        if !f.IsNull() && f.FullText() == "always" return true
+        Improves(html, a.Content())
+    }
+
+    fn showFullNotice(self) void {
+        const current = self.current()
+        if current.IsNull() return
+        match self.full() {
+            Loading: self.article.SetNotice(i18n.Tr("Loading the full article…"), i18n.Tr("Show Feed Version"), true)
+            Shown: self.article.SetNotice(i18n.Fill1(i18n.Tr("Full article from %s"), hostOf(current.Link())), i18n.Tr("Show Feed Version"), false)
+            Failed: self.article.SetNotice(i18n.Tr("Couldn't load the full article."), i18n.Tr("Try Again"), false)
+            None: self.showPlainNotice(current)
+        }
+    }
+
+    fn showPlainNotice(self, current Article) void {
+        if current.FeedId() != SavedStoreFeedId() {
+            self.article.SetNotice("", i18n.Tr("Load Full Article") if current.Link() != "" else "", false)
+            return
+        }
+        const s = self.saved().Find(current.Guid())
+        if s.IsNull() {
+            self.article.SetNotice(i18n.Fill1(i18n.Tr("Saved %s"), ""), "", false)
+            return
+        }
+        const said = i18n.Tr("Full article saved %s") if s.Full() else i18n.Tr("Saved %s")
+        self.article.SetNotice(i18n.Fill1(said, formatFullDate(s.SavedAt())), "", false)
+    }
+
+    fn stopFull(self) void {
+        const cancel = cells.Read(self.cell, fn(data newsWindowData) streams.Cancellable { data.fullCancel.Clone() })
+        if cancel.IsNull() return
+        cancel.Cancel()
+        self.setFullCancel(streams.NoCancellable())
+    }
+
+    fn revealMuted(self, a Article) void {
+        if a.Muted() == "" return
+        discard self.revealed().Add(a.Key())
+        a.SetMuted("")
+        const counted = cells.Read(self.cell, fn(data newsWindowData) [2]i32 { [data.mutedHidden, data.mutedDimmed] })
+        self.updateMutedBar(counted[0], numeric.MaxInt(0, counted[1] - 1))
+    }
+
+    fn bodyFor(self, a Article, f Feed) String {
+        if !self.wantsFull(a, f) return a.Content()
+        const pages = self.app.FullText()
+        match pages.Cached(a.Link()) {
+            Some(cached): {
+                if !self.acceptFull(a, f, cached) return a.Content()
+                self.setFull(.Shown)
+                return cached
+            }
+            None: {}
+        }
+        if pages.HasFailed(a.Link()) {
+            self.setFull(.Failed)
+            return a.Content()
+        }
+        self.setFull(.Loading)
+        self.loadFull(a, f)
+        a.Content()
+    }
+
+    fn showArticle(self, a Article) void {
+        const ui = self.ui()
+        self.stopFull()
+        self.setCurrent(a)
+        self.setFull(.None)
+        if a.IsNull() {
+            ui.articleStack.SetVisibleChildName("none" if ui.model.GetNItems() > 0 else "blank")
+            self.syncBubbles()
+            return
+        }
+        self.revealMuted(a)
+        const f = self.feedOf(a.FeedId())
+        const html = self.bodyFor(a, f)
+        self.article.ShowArticle(a, a.SourceName() if f.IsNull() else f.DisplayTitle(), "" if f.IsNull() else f.Url(), html)
+        self.showFullNotice()
+        ui.articleScroll.GetVadjustment().SetValue(0.0)
+        ui.articleStack.SetVisibleChildName("article")
+        if self.store().MarkReadOnOpen() && a.FeedId() != SavedStoreFeedId() { self.store().SetUnread(a, false) }
+        self.syncBubbles()
+    }
+
+    fn loadFull(self, a Article, f Feed) void {
+        const cancel = streams.NewCancellable()
+        self.setFullCancel(cancel)
+        const owner = self.Clone()
+        const wanted = a.Clone()
+        const feed = f.Clone()
+        fibers.Start(fn() void capture($owner, $wanted, $feed, $cancel) {
+            const extracted = loadedText(owner.app.FullText().Load(wanted.Link(), wanted.Title(), cancel))
+            if cancel.IsCancelled() || !owner.current().Same(wanted) return
+            owner.setFullCancel(streams.NoCancellable())
+            owner.finishFull(wanted, feed, extracted)
+        })
+    }
+
+    fn finishFull(self, a Article, f Feed, loaded Option<String>) void {
+        match loaded {
+            None: self.setFull(.Failed)
+            Some(html): {
+                const accepted = self.acceptFull(a, f, html)
+                self.setFull(if accepted { fullState.Shown } else { fullState.None })
+                if accepted { self.article.ReplaceBody(html) }
+            }
+        }
+        self.showFullNotice()
+    }
+
+    fn onNoticeAction(self) void {
+        const current = self.current()
+        if current.IsNull() || current.Link() == "" || current.FeedId() == SavedStoreFeedId() return
+        const before = self.full()
+        const showsFull = before == fullState.Shown || before == fullState.Loading
+        if !showsFull { self.app.FullText().ForgetFailure(current.Link()) }
+        self.fullChoice().Set(current.Key(), !showsFull)
+        const place = self.ui().articleScroll.GetVadjustment()
+        const keep = place.GetValue()
+        self.showArticle(current)
+        if self.full() != fullState.Loading { place.SetValue(keep) }
+    }
+
+    fn toggleSaved(self) void {
+        const current = self.current()
+        if current.IsNull() || self.saving() return
+        const key = savedKey(current)
+        const s = self.saved().Find(key)
+        if s.IsNull() {
+            const owner = self.Clone()
+            fibers.Start(fn() void capture($owner, $current) { owner.saveForLater(current) })
+            return
+        }
+        self.saved().Remove(s)
+        discard self.savedCache().Unset(key)
+        if self.source() == "saved" {
+            self.setCurrent(NoArticle())
+            self.rebuildList()
+            self.showArticle(NoArticle())
+        }
+        self.showStatus(i18n.Tr("Removed from saved articles"), true)
+        self.syncBubbles()
+    }
+
+    fn extractedFor(self, a Article, f Feed) Option<String> {
+        if a.Link() == "" return .None
+        const cached = self.app.FullText().Cached(a.Link())
+        if cached.IsSome() || !self.wantsFull(a, f) return cached
+        const outcome = self.app.FullText().Load(a.Link(), a.Title(), streams.NoCancellable())
+        loadedText($outcome)
+    }
+
+    fn saveForLater(self, a Article) void {
+        self.setSaving(true)
+        self.syncBubbles()
+        self.showStatus(i18n.Tr("Saving for later…"), false)
+        const f = self.feedOf(a.FeedId())
+        const extracted = cells.OrEmpty(self.extractedFor(a, f))
+        const full = extracted != "" && self.acceptFull(a, f, extracted)
+        const html = extracted if full else a.Content()
+        const urls = SavedStoreImageUrls(html, a.Link(), a.Thumbnail())
+        const images = cells.TextMap<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() })
+        for url in urls.Items() {
+            const bytes = ImageCacheGetDefault().FetchBytes(url, streams.NoCancellable())
+            if !bytes.IsNull() { images.Set(strings.Copy(url), $bytes) }
+        }
+        const added = self.saved().Add(a, a.SourceName() if f.IsNull() else f.DisplayTitle(), html, full, images, values.RealMicros() / 1000000)
+        match added {
+            Ok(s): {
+                ImageCacheGetDefault().RegisterLocal(self.saved().LocalImages(s))
+                self.tellSaved(urls.Size() - s.Images().Size())
+            }
+            Err(e): {
+                self.showStatus("", false)
+                ShowError(self.app.Native(), self.Window(), i18n.Tr("Can't Save the Article"), e.Message)
+            }
+        }
+        self.setSaving(false)
+        self.syncBubbles()
+    }
+
+    fn tellSaved(self, missing i32) void {
+        if missing > 0 {
+            self.showStatus(i18n.Fill1(i18n.TrN("Saved for later, but %d image could not be kept", "Saved, without %d images", missing), format.I32(missing)), true)
+            return
+        }
+        self.showStatus(i18n.Tr("Saved for offline reading."), true)
+    }
+
+    fn showSavedUsage(self) void {
+        if self.source() != "saved" return
+        const saved = self.saved()
+        const n = saved.Items().Size()
+        if n == 0 {
+            self.showStatus("", false)
+            return
+        }
+        const used = gio.FormatSize(values.UlongOfI64(saved.TotalSize()))
+        const allowed = gio.FormatSize(values.UlongOfI64(saved.LimitBytes()))
+        self.showStatus(i18n.Fill3(i18n.TrN("%d saved article, %s of %s used", "%d saved articles, %s of %s used", n), format.I32(n), used, allowed), false)
+    }
+
+    fn step(self, delta i32) void {
+        const ui = self.ui()
+        const n = ui.model.GetNItems()
+        if n == 0 return
+        const position = ui.selection.GetSelected()
+        const next = steppedPosition(position, n, delta > 0)
+        if next == position return
+        ui.selection.SetSelected(next)
+        ui.list.ScrollTo(next, sit.ListScrollNone(), sit.NewScrollInfo())
+    }
+
+    fn toggleRead(self) void {
+        const current = self.current()
+        if current.IsNull() return
+        self.store().SetUnread(current, !current.Unread())
+        self.syncBubbles()
+    }
+
+    fn toggleStar(self) void {
+        const current = self.current()
+        if current.IsNull() return
+        self.store().SetStarred(current, !current.Starred())
+        self.updateBadges()
+    }
+
+    fn openInBrowser(self) void {
+        const current = self.current()
+        if !current.IsNull() && current.Link() != "" { self.launch(current.Link()) }
+    }
+
+    fn markAllRead(self) void {
+        const listed = cells.Handles<Article>()
+        listed.AddAll(self.shown())
+        const n = self.store().MarkRead(listed)
+        self.showStatus(i18n.Fill1(i18n.TrN("%d article marked as read", "%d articles marked as read", n), format.I32(n)) if n > 0 else i18n.Tr("Everything here is already read"), true)
+        self.syncBubbles()
+    }
+
+    fn maybeRefresh(self) void {
+        const store = self.store()
+        if self.refresher().Running() || !self.hasFeeds() return
+        const now = values.RealMicros() / 1000000
+        if now - store.LastRefresh() < i64.From(store.RefreshMinutes()) * 60 return
+        if !sinty.NetworkAvailable() {
+            self.showStatus(i18n.Tr("Offline. Showing saved articles."), false)
+            return
+        }
+        self.RefreshAll()
+    }
+
+    fn RefreshAll(self) void { self.refreshFeeds(self.store().Feeds()) }
+
+    fn refreshFeeds(self, feeds cells.List<Feed>) void {
+        if feeds.Size() == 0 return
+        self.refresher().Refresh(feeds)
+        self.syncBubbles()
+        self.showProgress()
+        if self.listIsEmpty() { self.updateEmpty() }
+    }
+
+    fn showProgress(self) void {
+        const refresher = self.refresher()
+        if !refresher.Running() return
+        self.showStatus(i18n.Fill2(i18n.Tr("Updating feeds (%d of %d)…"), format.I32(refresher.Done()), format.I32(refresher.Total())), false)
+    }
+
+    fn onRefreshed(self, added i32, failed i32, offline bool) void {
+        self.syncBubbles()
+        self.rebuildSidebar()
+        self.scheduleRebuild()
+        if offline {
+            self.showStatus(i18n.Tr("Offline. Showing saved articles."), false)
+            return
+        }
+        if failed > 0 {
+            self.showStatus(i18n.Fill1(i18n.TrN("%d feed could not be updated", "%d feeds failed to update", failed), format.I32(failed)), false)
+            return
+        }
+        self.showStatus(i18n.Fill1(i18n.TrN("%d new article", "%d new articles", added), format.I32(added)) if added > 0 else i18n.Tr("Everything is up to date"), true)
+    }
+
+    fn showStatus(self, text String, fade bool) void {
+        const before = cells.Read(self.cell, fn(data newsWindowData) u32 { data.statusClearId })
+        if before != 0 { discard sit.RemoveSource(before) }
+        const label = self.ui().statusLabel
+        label.SetLabel(text)
+        label.SetVisible(text != "")
+        const owner = self.Clone()
+        const id = sit.AddTimeoutSeconds(0, 6, fn() bool capture($owner) {
+            owner.cell.Edit(fn(&data newsWindowData) void { data.statusClearId = 0 })
+            owner.ui().statusLabel.SetVisible(false)
+            false
+        }) if fade else 0
+        self.cell.Edit(fn(&data newsWindowData) void capture(id) { data.statusClearId = id })
+    }
+
+    fn AddFeed(self, initial String) void {
+        const dlg = NewAddFeedDialog(self.app.Native(), self.store(), self.refresher().Fetcher(), initial)
+        dlg.Window().SetTransientFor(self.Window())
+        const owner = self.Clone()
+        discard dlg.OnAdded(fn(feed Feed, parsed ParsedFeed, fetched FetchResult) void capture($owner) {
+            const now = values.RealMicros() / 1000000
+            feed.SetEtag(fetched.Etag())
+            feed.SetLastModified(fetched.LastModified())
+            feed.SetLastChecked(now)
+            discard owner.store().Merge(feed, parsed, now)
+            owner.rebuildSidebar()
+            owner.selectSource("feed:" + feed.IdValue())
+        })
+        dlg.Present()
+    }
+
+    fn markFeedsRead(self, wanted fn(Article) bool) void {
+        const listed = cells.Handles<Article>()
+        for a in self.store().Articles().Values().Items() {
+            if wanted(a) { listed.Add(a.Clone()) }
+        }
+        discard self.store().MarkRead(listed)
+    }
+
+    fn feedMenu(self, row sit.WidgetRef, f Feed, x f64, y f64) void {
+        const menu = sinty.NewContextMenu(row)
+        self.feedItem(menu, i18n.Tr("Refresh"), "view-refresh-symbolic", f, fn(owner NewsWindow, feed Feed) void { owner.refreshFeeds(single(feed)) })
+        self.feedItem(menu, i18n.Tr("Mark as Read"), "news-mark-read-symbolic", f, fn(owner NewsWindow, feed Feed) void {
+            const id = feed.IdValue()
+            owner.markFeedsRead(fn(a Article) bool capture(id) { a.FeedId() == id })
+        })
+        self.feedItem(menu, i18n.Tr("Rename…"), "document-edit-symbolic", f, fn(owner NewsWindow, feed Feed) void {
+            const store = owner.store()
+            const renamed = feed.Clone()
+            AskName(owner.app.Native(), owner.Window(), i18n.Tr("Rename Feed"), i18n.Tr("Name"), feed.DisplayTitle(), i18n.Tr("Rename"), fn(name String) void capture($store, $renamed) { store.RenameFeed(renamed, name) })
+        })
+        self.addMoveMenu(menu.AddSubmenu(i18n.Tr("Move To"), "folder-symbolic"), f)
+        self.addFullMenu(menu.AddSubmenu(i18n.Tr("Full Article"), "x-office-document-symbolic"), f)
+        menu.AddSeparator()
+        if f.SiteUrl() != "" { self.feedItem(menu, i18n.Tr("Open Website"), "web-browser-symbolic", f, fn(owner NewsWindow, feed Feed) void { owner.launch(feed.SiteUrl()) }) }
+        self.feedItem(menu, i18n.Tr("Copy Feed Address"), "edit-copy-symbolic", f, fn(owner NewsWindow, feed Feed) void { owner.Window().GetClipboard().SetText(feed.Url()) })
+        menu.AddSeparator()
+        const owner = self.Clone()
+        const leaving = f.Clone()
+        menu.AddStyledItem(i18n.Tr("Unfollow…"), "user-trash-symbolic", "destructive-action", fn() void capture($owner, $leaving) { owner.confirmRemove(leaving) })
+        popupMenu(menu, x, y)
+    }
+
+    fn feedItem(self, menu sinty.ContextMenu, label String, icon String, f Feed, $chosen fn(NewsWindow, Feed) void) void {
+        const owner = self.Clone()
+        const feed = f.Clone()
+        menu.AddItem(label, icon, fn() void capture($owner, $feed, $chosen) { chosen(owner, feed) })
+    }
+
+    fn addMoveMenu(self, menu sinty.ContextMenu, f Feed) void {
+        self.feedItem(menu, i18n.Tr("No Folder"), checkIcon(f.Folder() == ""), f, fn(owner NewsWindow, feed Feed) void { owner.store().MoveFeed(feed, "") })
+        for name in self.store().Folders().Items() {
+            const target = strings.Copy(name)
+            self.feedItem(menu, name, checkIcon(f.Folder() == name), f, fn(owner NewsWindow, feed Feed) void capture($target) { owner.store().MoveFeed(feed, target) })
+        }
+        self.feedItem(menu, i18n.Tr("New Folder…"), "folder-new-symbolic", f, fn(owner NewsWindow, feed Feed) void {
+            const store = owner.store()
+            const moved = feed.Clone()
+            AskName(owner.app.Native(), owner.Window(), i18n.Tr("New Folder"), i18n.Tr("Folder Name"), "", i18n.Tr("Create"), fn(name String) void capture($store, $moved) { store.MoveFeed(moved, name) })
+        })
+    }
+
+    fn addFullMenu(self, menu sinty.ContextMenu, f Feed) void {
+        const labels = cells.TextsOf([i18n.Tr("When the Feed Is Short"), i18n.Tr("Always"), i18n.Tr("Never")])
+        var at = 0
+        for mode in ["auto", "always", "never"] {
+            const wanted = strings.Copy(mode)
+            self.feedItem(menu, labels.At(at), checkIcon(f.FullText() == mode), f, fn(owner NewsWindow, feed Feed) void capture($wanted) { owner.applyFullText(feed, wanted) })
+            at += 1
+        }
+    }
+
+    fn applyFullText(self, f Feed, mode String) void {
+        self.store().SetFullText(f, mode)
+        self.fullChoice().Clear()
+        const current = self.current()
+        if !current.IsNull() && current.FeedId() == f.IdValue() { self.showArticle(current) }
+    }
+
+    fn folderMenu(self, row sit.WidgetRef, name String, x f64, y f64) void {
+        const menu = sinty.NewContextMenu(row)
+        const reading = self.Clone()
+        const read = strings.Copy(name)
+        menu.AddItem(i18n.Tr("Mark as Read"), "news-mark-read-symbolic", fn() void capture($reading, $read) {
+            reading.markFeedsRead(fn(a Article) bool capture(reading, read) {
+                const f = reading.feedOf(a.FeedId())
+                !f.IsNull() && f.Folder() == read
+            })
+        })
+        const renaming = self.Clone()
+        const renamed = strings.Copy(name)
+        menu.AddItem(i18n.Tr("Rename…"), "document-edit-symbolic", fn() void capture($renaming, $renamed) { renaming.renameFolder(renamed) })
+        menu.AddSeparator()
+        const deleting = self.Clone()
+        const deleted = strings.Copy(name)
+        menu.AddStyledItem(i18n.Tr("Delete Folder…"), "user-trash-symbolic", "destructive-action", fn() void capture($deleting, $deleted) { deleting.deleteFolder(deleted) })
+        popupMenu(menu, x, y)
+    }
+
+    fn renameFolder(self, name String) void {
+        const owner = self.Clone()
+        const before = strings.Copy(name)
+        AskName(self.app.Native(), self.Window(), i18n.Tr("Rename Folder"), i18n.Tr("Folder Name"), name, i18n.Tr("Rename"), fn(after String) void capture($owner, $before) {
+            if owner.source() == "folder:" + before { owner.setSource("folder:" + after) }
+            owner.store().RenameFolder(before, after)
+        })
+    }
+
+    fn askToDestroy(self, title String, said String, command String, $confirmed fn(NewsWindow) void) void {
+        const dlg = sinty.NewApplicationConfirmDialog(self.app.Native(), title, "", said, command, .Destructive)
+        dlg.Dialog.Window.SetTransientFor(self.Window())
+        const owner = self.Clone()
+        dlg.OnResponse(fn(response sinty.ConfirmResponse) void capture($owner, $confirmed) {
+            match response {
+                Primary: confirmed(owner)
+                _: {}
+            }
+        })
+        dlg.Present()
+    }
+
+    fn deleteFolder(self, name String) void {
+        const deleted = strings.Copy(name)
+        self.askToDestroy(i18n.Fill1(i18n.Tr("Delete %s?"), name), i18n.Tr("Feeds in this folder move out of it."), i18n.Tr("Delete"), fn(owner NewsWindow) void capture($deleted) { owner.store().RemoveFolder(deleted) })
+    }
+
+    fn confirmRemove(self, f Feed) void {
+        const leaving = f.Clone()
+        self.askToDestroy(i18n.Fill1(i18n.Tr("Unfollow %s?"), f.DisplayTitle()), i18n.Tr("Removes its saved articles, starred ones included."), i18n.Tr("Unfollow"), fn(owner NewsWindow) void capture($leaving) { owner.unfollow(leaving) })
+    }
+
+    fn unfollow(self, f Feed) void {
+        const current = self.current()
+        if !current.IsNull() && current.FeedId() == f.IdValue() { self.setCurrent(NoArticle()) }
+        if self.source() == "feed:" + f.IdValue() { self.setSource("all") }
+        self.store().RemoveFeed(f)
+        self.showArticle(self.current())
+    }
+
+    fn newFolder(self) void {
+        const store = self.store()
+        AskName(self.app.Native(), self.Window(), i18n.Tr("New Folder"), i18n.Tr("Folder Name"), "", i18n.Tr("Create"), fn(name String) void capture($store) { store.AddFolder(name) })
+    }
+
+    fn ImportOpml(self) void {
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(i18n.Tr("Import Subscriptions"))
+        const filter = sit.NewFileFilter()
+        filter.SetName(i18n.Tr("OPML Files"))
+        filter.AddPattern("*.opml")
+        filter.AddPattern("*.xml")
+        filter.AddMimeType("text/x-opml+xml")
+        filter.AddMimeType("text/x-opml")
+        dialog.SetFilters([filter])
+        const owner = self.Clone()
+        dialog.OpenAsync(.Some(self.Window()), .None, fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture($owner) {
+            const path = asked.OpenFinish($result) else { return }
+            owner.ImportOpmlFile(platform.FileForPath(path))
+        })
+    }
+
+    fn ImportOpmlFile(self, file platform.File) void {
+        const entries = readOpml(file) else fault {
+            ShowError(self.app.Native(), self.Window(), i18n.Tr("Could Not Import"), fault.Message)
+            return
+        }
+        const added = self.store().ImportEntries(entries)
+        if entries.Size() == 0 {
+            ShowError(self.app.Native(), self.Window(), i18n.Tr("Nothing to Import"), i18n.Tr("The file does not list any feeds."))
+            return
+        }
+        const n = added.Size()
+        self.showStatus(i18n.Fill1(i18n.TrN("%d feed imported", "%d feeds imported", n), format.I32(n)) if n > 0 else i18n.Tr("Already following every feed in this file."), true)
+        self.refreshFeeds(added)
+    }
+
+    fn ExportOpml(self) void {
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(i18n.Tr("Export Subscriptions"))
+        dialog.SetInitialName("subscriptions.opml")
+        const owner = self.Clone()
+        dialog.SaveAsync(.Some(self.Window()), .None, fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture($owner) {
+            const path = asked.SaveFinish($result) else { return }
+            owner.exportOpmlFile(platform.FileForPath(path))
+        })
+    }
+
+    fn exportOpmlFile(self, file platform.File) void {
+        const text = Serialize(self.store().ExportEntries(), i18n.Tr("News Subscriptions"))
+        const written = file.ReplaceContents(values.OctetsOfText(text)) else fault {
+            ShowError(self.app.Native(), self.Window(), i18n.Tr("Could Not Export"), fault.Message)
+            return
+        }
+        discard written
+        self.showStatus(i18n.Tr("Subscriptions exported"), true)
+    }
+
+    fn OpenArticle(self, key String) void {
+        const a = self.articleFor(key)
+        if a.IsNull() || self.store().Feed(a.FeedId()).IsNull() return
+        if self.search().Text() != "" { self.search().SetText("") }
+        self.setQuery("")
+        self.selectSource("feed:" + a.FeedId())
+        self.showArticle(a)
+        self.rebuildList()
+    }
+
+    fn articleFor(self, key String) Article {
+        match self.store().Articles().Get(key) {
+            Some(found): found
+            None: NoArticle()
+        }
+    }
+
+    fn SaveMigration(self) appcore.Variant {
+        const d = appcore.NewVariantDict(appcore.NoVariant())
+        const current = self.current()
+        d.InsertValue("source", appcore.VariantString(self.source()))
+        d.InsertValue("query", appcore.VariantString(self.search().Text()))
+        d.InsertValue("article", appcore.VariantString("" if current.IsNull() else current.Key()))
+        d.InsertValue("show-muted", appcore.VariantBoolean(self.showMuted()))
+        const keys = cells.Texts()
+        keys.AddAll(self.revealed().Keys())
+        keys.Sort(fn(a String, b String) i32 { strings.Compare(a, b) })
+        d.InsertValue("revealed", appcore.VariantStrv(keys))
+        const choices = appcore.NewVariantBuilder("a{sb}")
+        const chosen = self.fullChoice()
+        for key in chosen.Keys().Items() { choices.AddEntry(appcore.VariantString(key), appcore.VariantBoolean(chosen.At(key))) }
+        d.InsertValue("full", choices.End())
+        d.End()
+    }
+
+    fn restoreChoices(self, d appcore.VariantDict) void {
+        const revealed = self.revealed()
+        revealed.Clear()
+        const kept = d.LookupValue("revealed", "as")
+        if !kept.IsNull() {
+            for key in kept.GetStrv().Items() { discard revealed.Add(strings.Copy(key)) }
+        }
+        const chosen = self.fullChoice()
+        chosen.Clear()
+        const choices = d.LookupValue("full", "a{sb}")
+        if choices.IsNull() return
+        const each = appcore.NewVariantIter(choices)
+        while true {
+            const entry = each.NextValue()
+            if entry.IsNull() break
+            chosen.Set(entry.GetChildValue(0).GetString(), entry.GetChildValue(1).GetBoolean())
+        }
+    }
+
+    fn RestoreMigration(self, data appcore.Variant) void {
+        const d = appcore.NewVariantDict(data)
+        const wanted = keptText(d, "source", "all")
+        self.setSource(wanted if self.rows().Has(wanted) else "all")
+        self.markActiveRow()
+        const muted = d.LookupValue("show-muted", "b")
+        const showMuted = !muted.IsNull() && muted.GetBoolean()
+        self.cell.Edit(fn(&data newsWindowData) void capture(showMuted) { data.showMuted = showMuted })
+        self.setCommandState("show-muted", showMuted)
+        self.restoreChoices(d)
+        const text = keptText(d, "query", "")
+        self.search().SetText(text)
+        self.setQuery(cells.Strip(text))
+        self.setCurrent(NoArticle())
+        self.rebuildList()
+        self.showArticle(NoArticle())
+        const key = keptText(d, "article", "")
+        if key != "" { self.restoreArticle(key) }
+    }
+
+    fn restoreArticle(self, key String) void {
+        const shown = self.shown()
+        for i in range(0, shown.Size(), 1) {
+            if shown.At(i).Key() == key {
+                self.ui().selection.SetSelected(values.UintOfI32(i))
+                return
+            }
+        }
+        const a = self.articleFor(key)
+        if a.IsNull() || !self.feedIndex().Has(a.FeedId()) return
+        self.showArticle(a)
+        self.rebuildList()
+    }
+
+    fn SearchFor(self, text String) void {
+        self.search().SetText(text)
+        self.setQuery(cells.Strip(text))
+        self.rebuildList()
+    }
+
+    fn setUnreadOnly(self, on bool) void {
+        self.store().SetUnreadOnly(on)
+        self.store().TouchMeta()
+        self.rebuildList()
+    }
+
+    fn share(self) void {
+        const current = self.current()
+        if current.IsNull() || current.Link() == "" return
+        var uris = texts.NewList()
+        uris.Append(current.Link())
+        discard services.ShareUris(self.Window(), uris, current.Title())
+    }
+
+    fn command(self, name String, $chosen fn(NewsWindow) void) void {
+        const owner = self.Clone()
+        self.Base().AddCommand(name, fn() void capture($owner, $chosen) { chosen(owner) })
+    }
+
+    fn withFeeds(self, name String, $chosen fn(NewsWindow) void) void {
+        self.command(name, fn(owner NewsWindow) void capture($chosen) {
+            if owner.hasFeeds() { chosen(owner) }
+        })
+    }
+
+    fn toggleCommand(self, name String, initial bool, $chosen fn(NewsWindow) void) void {
+        const group = self.Base().ApplicationWindow() else { return }
+        const command = sit.NewSimpleActionStateful(name, .None, appcore.VariantBoolean(initial).Value())
+        const owner = self.Clone()
+        discard command.OnActivate(fn(parameter Option<gvariant.Variant>) void capture($owner, $chosen) {
+            discard parameter
+            chosen(owner)
+        })
+        group.AddAction(command)
+    }
+
+    fn installActions(self) void {
+        self.command("add", fn(owner NewsWindow) void { owner.AddFeed("") })
+        self.command("import", fn(owner NewsWindow) void { owner.ImportOpml() })
+        self.command("export", fn(owner NewsWindow) void { owner.ExportOpml() })
+        self.command("new-folder", fn(owner NewsWindow) void { owner.newFolder() })
+        self.command("refresh", fn(owner NewsWindow) void { owner.RefreshAll() })
+        self.command("mark-all-read", fn(owner NewsWindow) void { owner.markAllRead() })
+        self.command("toggle-read", fn(owner NewsWindow) void { owner.toggleRead() })
+        self.command("toggle-star", fn(owner NewsWindow) void { owner.toggleStar() })
+        self.command("open-browser", fn(owner NewsWindow) void { owner.openInBrowser() })
+        self.command("share", fn(owner NewsWindow) void { owner.share() })
+        self.withFeeds("find", fn(owner NewsWindow) void { owner.search().GrabFocusEntry() })
+        self.command("next", fn(owner NewsWindow) void { owner.step(1) })
+        self.command("previous", fn(owner NewsWindow) void { owner.step(-1) })
+        self.withFeeds("sidebar", fn(owner NewsWindow) void { owner.Base().SetSidebarVisible(!owner.Base().SidebarVisible()) })
+        self.command("save-later", fn(owner NewsWindow) void { owner.toggleSaved() })
+        self.command("muted-words", fn(owner NewsWindow) void { owner.openMutedWords() })
+        self.command("full-article", fn(owner NewsWindow) void { owner.onNoticeAction() })
+        self.withFeeds("show-saved", fn(owner NewsWindow) void { owner.selectSource("saved") })
+        self.command("close", fn(owner NewsWindow) void { owner.Window().Close() })
+        self.toggleCommand("unread-only", self.store().UnreadOnly(), fn(owner NewsWindow) void {
+            const on = !owner.store().UnreadOnly()
+            owner.setCommandState("unread-only", on)
+            owner.setUnreadOnly(on)
+        })
+        self.toggleCommand("show-muted", false, fn(owner NewsWindow) void { owner.setShowMuted(!owner.showMuted()) })
+        self.Base().EnableCommand("show-muted", !self.app.MuteDims())
+        const keys = sit.NewEventControllerKey()
+        const owner = self.Clone()
+        discard keys.OnKeyPressed(fn(key u32, code u32, held u32) bool capture($owner) {
+            discard code
+            owner.keyPressed(key, held)
+        })
+        self.Window().AddController(keys)
+    }
+
+    fn keyPressed(self, key u32, held u32) bool {
+        if (held & (sit.ModifierTypeControlMask() | sit.ModifierTypeAltMask() | sit.ModifierTypeSuperMask())) != 0 return false
+        match self.Window().GetFocus() {
+            Some(focus): {
+                if focus.AsEditable().IsSome() return self.keyWhileTyping(focus, key)
+            }
+            None: {}
+        }
+        if !self.hasFeeds() return false
+        if key == sit.KeyRight() || key == sit.KeyLeft() return self.keySideways(key == sit.KeyRight())
+        const known = key == sit.Keyj() || key == sit.Keyn() || key == sit.Keyk() || key == sit.Keyp() || key == sit.Keym() || key == sit.Keys() || key == sit.Keyo() || key == sit.Keyv() || key == sit.Keyslash()
+        if !known return false
+        if key == sit.Keyj() || key == sit.Keyn() { self.step(1) }
+        if key == sit.Keyk() || key == sit.Keyp() { self.step(-1) }
+        if key == sit.Keym() { self.toggleRead() }
+        if key == sit.Keys() { self.toggleStar() }
+        if key == sit.Keyo() || key == sit.Keyv() { self.openInBrowser() }
+        if key == sit.Keyslash() { self.search().GrabFocusEntry() }
+        true
+    }
+
+    fn keyWhileTyping(self, focus sit.WidgetRef, key u32) bool {
+        const search = self.search()
+        if key == sit.KeyEscape() && search.Text() != "" {
+            search.Clear()
+            discard self.ui().list.GrabFocus()
+            return true
+        }
+        if key == sit.KeyDown() && focus.IsAncestor(search.Root) {
+            discard self.ui().list.GrabFocus()
+            return true
+        }
+        false
+    }
+
+    fn keySideways(self, right bool) bool {
+        const inList = self.ui().list.GetFocusChild().IsSome()
+        if self.current().IsNull() || inList != right return false
+        if right {
+            self.article.FocusBody()
+            return true
+        }
+        discard self.ui().list.GrabFocus()
+        true
+    }
+
+    fn connectModel(self) void {
+        const store = self.store()
+        const feeds = self.Clone()
+        const feedsId = store.OnFeedsChanged(fn() void capture($feeds) {
+            feeds.rebuildSidebar()
+            feeds.scheduleRebuild()
+            feeds.syncStack()
+        })
+        const counts = self.Clone()
+        const countsId = store.OnCountsChanged(fn() void capture($counts) { counts.updateBadges() })
+        const articles = self.Clone()
+        const articlesId = store.OnArticlesChanged(fn() void capture($articles) { articles.scheduleRebuild() })
+        const muting = self.Clone()
+        const muteId = self.app.OnMuteChanged(fn() void capture($muting) {
+            muting.Base().EnableCommand("show-muted", !muting.app.MuteDims())
+            muting.scheduleRebuild()
+        })
+        const kept = self.Clone()
+        const savedId = self.saved().OnChanged(fn() void capture($kept) {
+            kept.updateBadges()
+            if kept.source() == "saved" { kept.scheduleRebuild() }
+        })
+        const progress = self.Clone()
+        const doneId = self.refresher().OnDone(fn() void capture($progress) { progress.showProgress() })
+        const refreshed = self.Clone()
+        const finishedId = self.refresher().OnFinished(fn(added i32, failed i32, offline bool) void capture($refreshed) { refreshed.onRefreshed(added, failed, offline) })
+        const leaving = self.Clone()
+        discard self.Window().OnDestroy(fn() void capture($leaving, feedsId, countsId, articlesId, muteId, savedId, doneId, finishedId) {
+            for id in [feedsId, countsId, articlesId] { leaving.store().DisconnectHandler(id) }
+            leaving.app.ForgetMuteChanged(muteId)
+            leaving.saved().DisconnectHandler(savedId)
+            for id in [doneId, finishedId] { leaving.refresher().DisconnectHandler(id) }
+            leaving.release()
+        })
+    }
+
+    fn release(self) void {
+        const watched = self.watched()
+        for f in self.feedIndex().Values().Items() {
+            const id = watched.Get(f.IdValue()) else { continue }
+            f.DisconnectHandler(id)
+        }
+        watched.Clear()
+        self.cancelRebuild()
+        self.stopFull()
+        const id = cells.Read(self.cell, fn(data newsWindowData) u32 { data.statusClearId })
+        if id != 0 { discard sit.RemoveSource(id) }
+        self.cell.Edit(fn(&data newsWindowData) void { data.statusClearId = 0 })
+    }
+
+    fn startClock(self) void {
+        const ticking = self.Clone()
+        const tick = sit.AddTimeoutSeconds(0, 60, fn() bool capture($ticking) {
+            ticking.maybeRefresh()
+            true
+        })
+        self.cell.Edit(fn(&data newsWindowData) void capture(tick) { data.tickId = tick })
+        self.refreshIn(2)
+        const online = self.Clone()
+        sinty.OnNetworkChanged(fn(available bool) void capture($online) {
+            if available && online.Window().IsAlive() { online.refreshIn(3) }
+        })
+        const closing = self.Clone()
+        discard self.Window().OnCloseRequest(fn() bool capture($closing) {
+            const id = cells.Read(closing.cell, fn(data newsWindowData) u32 { data.tickId })
+            if id != 0 { discard sit.RemoveSource(id) }
+            closing.cell.Edit(fn(&data newsWindowData) void { data.tickId = 0 })
+            closing.refresher().Stop()
+            closing.store().SaveNow()
+            false
+        })
+    }
+
+    fn refreshIn(self, seconds u32) void {
+        const owner = self.Clone()
+        discard sit.AddTimeoutSeconds(0, seconds, fn() bool capture($owner) {
+            if owner.Window().IsAlive() { owner.maybeRefresh() }
+            false
+        })
+    }
+}
+
+fn widgetNumber(id sit.WidgetId) i64 { i64.From(id.Slot) * 4294967296 + i64.From(id.Generation) }
+
+fn savedKey(a Article) String { a.Guid() if a.FeedId() == SavedStoreFeedId() else a.Key() }
+
+fn checkIcon(active bool) String { "object-select-symbolic" if active else "" }
+
+fn single(f Feed) cells.List<Feed> {
+    const only = cells.Handles<Feed>()
+    only.Add(f.Clone())
+    only
+}
+
+fn hostOf(url String) String {
+    const parsed = appcore.ParseUri(url) else { return strings.Copy(url) }
+    cells.Or(parsed.GetHost(), url)
+}
+
+fn loadedText($outcome Result<String, values.Fault>) Option<String> {
+    match outcome {
+        Ok(html): .Some(html)
+        Err(_): .None
+    }
+}
+
+fn keptText(d appcore.VariantDict, name String, otherwise String) String {
+    const found = d.LookupValue(name, "s")
+    strings.Copy(otherwise) if found.IsNull() else found.GetString()
+}
+
+fn readOpml(file platform.File) Result<cells.List<OpmlEntry>, values.Fault> {
+    const data = file.LoadContents() else problem { return .Err(problem.Clone()) }
+    OpmlParse(data.Text())
+}
+
+/// Returns the position after one step in the list, starting from an end when nothing is selected.
+fn steppedPosition(position u32, count u32, forward bool) u32 {
+    if forward {
+        if position == sit.InvalidListPosition() return 0
+        return values.MinUint(position + 1, count - 1)
+    }
+    if position == sit.InvalidListPosition() return count - 1
+    if position == 0 return 0
+    position - 1
+}
+
+fn launchFrom(window sit.Window, address String) void {
+    sit.NewUriLauncher(address).LaunchAsync(.Some(window), .None, fn(launcher sit.UriLauncher, $result sit.UriLaunchResult) void { discard launcher.LaunchFinish($result) })
+}
+
+fn popupMenu(menu sinty.ContextMenu, x f64, y f64) void {
+    menu.PointAt(values.IntOfF64(x), values.IntOfF64(y))
+    menu.Popover.SetPosition(.Bottom)
+    discard menu.Popover.OnClosed(fn() void capture(menu) {
+        discard sit.AddIdle(200, fn() bool capture(menu) {
+            menu.Popover.Unparent()
+            false
+        })
+    })
+    menu.Popup()
+}
+
+fn pill(label String, suggested bool) sit.Button {
+    const b = sit.NewButtonWithLabel(label)
+    b.AddCssClass("pill")
+    if suggested { b.AddCssClass("suggested-action") }
+    b.SetHalign(.Center)
+    b
+}
+
+fn statusEmpty(icon String, title String, description String, child sit.Button) sit.WidgetRef {
+    const page = sinty.NewStatusPage(icon, title, description)
+    page.Root.SetVexpand(true)
+    page.SetChild(.Some(child.AsWidget()))
+    page.Root.AsWidget()
+}
+
+fn loadingSkeleton(description String) sit.WidgetRef {
+    const skeleton = sinty.NewSkeletonList(6, false)
+    skeleton.AddCssClass("news-skeleton")
+    skeleton.SetValign(.Start)
+    skeleton.UpdateProperty(.Label, sit.AccessibleString(description))
+    skeleton.AsWidget()
+}
+
+fn welcomeEmpty(icon String, title String, subtitle String) sinty.WelcomePage {
+    const wp = sinty.NewWelcomePage(icon, title, subtitle)
+    wp.SetSection(true)
+    wp.Root.SetVexpand(true)
+    wp
+}
+
+fn verticalScroll(child sit.Widget) sit.ScrolledWindow {
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetChild(child)
+    scroll
+}
+
+fn buildMutedBar(label sit.Label, toggle sit.Button, manage sit.Button) sit.Box {
+    const bar = sit.NewBox(.Horizontal, 8)
+    bar.AddCssClass("news-status")
+    bar.SetVisible(false)
+    label.SetXalign(0.0)
+    label.SetHexpand(true)
+    label.SetWrap(true)
+    bar.Append(label)
+    toggle.AddCssClass("flat")
+    toggle.AddCssClass("caption")
+    toggle.SetValign(.Center)
+    bar.Append(toggle)
+    manage.AddCssClass("flat")
+    manage.AddCssClass("circular")
+    manage.SetValign(.Center)
+    manage.SetTooltipText(i18n.Tr("Muted Words"))
+    manage.UpdateProperty(.Label, sit.AccessibleString(i18n.Tr("Muted Words")))
+    bar.Append(manage)
+    bar
+}
+
+fn buildParts(base sinty.AppWindow, article ArticleView) newsWindowParts {
+    const model = sit.NewListStore()
+    const selection = sit.NewSingleSelection(model)
+    selection.SetAutoselect(false)
+    selection.SetCanUnselect(true)
+    const factory = sit.NewSignalListItemFactory()
+    const list = sit.NewListView(.Some(selection.AsSelectionModel()), .Some(factory.AsListItemFactory()))
+    list.AddCssClass("news-list")
+    list.UpdateProperty(.Label, sit.AccessibleString(i18n.Tr("Articles")))
+    const listScroll = verticalScroll(list)
+    listScroll.SetVexpand(true)
+    const listEmpty = sit.NewBox(.Vertical, 0)
+    listEmpty.SetVexpand(true)
+    const listStack = sit.NewStack()
+    discard listStack.AddNamed(listScroll, "list")
+    discard listStack.AddNamed(listEmpty, "empty")
+    listStack.SetVexpand(true)
+    sinty.ApplyViewEdge(listStack)
+    const mutedLabel = sit.NewLabel("")
+    const mutedToggle = sit.NewButton()
+    const mutedManage = sit.NewButtonFromIconName("document-edit-symbolic")
+    const mutedBar = buildMutedBar(mutedLabel, mutedToggle, mutedManage)
+    const statusLabel = sit.NewLabel("")
+    statusLabel.AddCssClass("news-status")
+    statusLabel.SetWrap(true)
+    statusLabel.SetVisible(false)
+    const listPane = sit.NewBox(.Vertical, 0)
+    listPane.AddCssClass("news-list-pane")
+    listPane.SetSizeRequest(280, -1)
+    listPane.Append(listStack)
+    listPane.Append(mutedBar)
+    listPane.Append(statusLabel)
+    const articleScroll = verticalScroll(sinty.NewClamp(article.base(), 760))
+    articleScroll.AddCssClass("news-article-scroll")
+    const articleNone = sinty.NewWelcomePage("dev.sinty.news", i18n.Tr("No Article Selected"), i18n.Tr("No article selected. J and K move between articles."))
+    articleNone.SetSection(true)
+    const articleStack = sit.NewStack()
+    articleStack.SetTransitionType(.Crossfade)
+    discard articleStack.AddNamed(articleNone.Root, "none")
+    discard articleStack.AddNamed(sit.NewBox(.Vertical, 0), "blank")
+    discard articleStack.AddNamed(articleScroll, "article")
+    articleStack.SetHexpand(true)
+    articleStack.SetSizeRequest(360, -1)
+    const paned = sit.NewPaned(.Horizontal)
+    paned.SetStartChild(listPane)
+    paned.SetEndChild(articleStack)
+    paned.SetResizeStartChild(false)
+    paned.SetShrinkStartChild(false)
+    paned.SetShrinkEndChild(false)
+    paned.SetPosition(340)
+    const sidebar = sinty.NewAppSidebar(240)
+    base.SetSidebar(sidebar.Root)
+    const welcome = sinty.NewWelcomePage("dev.sinty.news", i18n.Tr("News"), i18n.Tr("Follow websites and feeds"))
+    const stack = sit.NewStack()
+    stack.SetTransitionType(.Crossfade)
+    discard stack.AddNamed(welcome.Root, "welcome")
+    discard stack.AddNamed(paned, "main")
+    base.SetContent(stack)
+    newsWindowParts {
+        base = base sidebar = sidebar stack = stack welcome = welcome listStack = listStack listEmpty = listEmpty
+        model = model selection = selection factory = factory list = list statusLabel = statusLabel
+        mutedBar = mutedBar mutedLabel = mutedLabel mutedToggle = mutedToggle mutedManage = mutedManage
+        articleStack = articleStack articleNone = articleNone articleScroll = articleScroll
+    }
+}
+
+fn newsWindowFields() newsWindowData {
+    newsWindowData {
+        current = NoArticle() source = "all" query = "" shown = cells.Handles<Article>()
+        showMuted = false mutedHidden = 0 mutedDimmed = 0 saving = false rebuilding = false
+        full = .None fullCancel = streams.NoCancellable()
+        revealed = cells.TextSet()
+        fullChoice = cells.TextMap<bool>(fn(value bool) bool { value })
+        savedCache = cells.TextMap<Article>(fn(value Article) Article { value.Clone() })
+        rows = cells.TextMap<sinty.SidebarRow>(fn(value sinty.SidebarRow) sinty.SidebarRow { value })
+        badges = cells.TextMap<sit.Label>(fn(value sit.Label) sit.Label { value })
+        watched = cells.TextMap<u64>(fn(value u64) u64 { value })
+        feedIndex = cells.TextMap<Feed>(fn(value Feed) Feed { value.Clone() })
+        lines = cells.LongMap<ArticleRow>(fn(value ArticleRow) ArticleRow { value.Clone() })
+        rebuildId = 0 tickId = 0 statusClearId = 0 bubbles = .None
+    }
+}
+
+fn NoNewsWindow() NewsWindow { NewsWindow { parts = .None article = NoArticleView() app = NoNewsApp() cell = cells.NullCell<newsWindowData>() } }
+
+fn NewNewsWindow(app NewsApp) NewsWindow {
+    const article = NewArticleView()
+    const parts = buildParts(app.Host().NewWindow(i18n.Tr("News"), 1200, 780), article)
+    const made = NewsWindow { parts = .Some(parts) article = article app = app.Clone() cell = cells.NewCell(newsWindowFields()) }
+    made.connectList()
+    made.connectPages()
+    made.addBubbles()
+    made.connectModel()
+    made.installActions()
+    made.rebuildSidebar()
+    made.rebuildList()
+    made.syncStack()
+    made.startClock()
+    made
+}

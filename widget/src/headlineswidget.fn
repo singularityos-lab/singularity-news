@@ -1,0 +1,353 @@
+package newswidget
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sinty.jsondoc
+import sit
+import sit.gio as gio
+import std.path
+import std.process
+import std.text
+import texts
+
+fn domain() String { "singularity-news" }
+
+fn tr(message String) String { i18n.TrIn(domain(), message) }
+
+fn sizes() col.Vec<sinty.WidgetSize> {
+    var list = col.NewVec<sinty.WidgetSize>()
+    list.Push(sinty.NewWidgetSize(2, 2))
+    list.Push(sinty.NewWidgetSize(4, 2))
+    list.Push(sinty.NewWidgetSize(4, 4))
+    list
+}
+
+/// Offers the latest headlines to the overview.
+fn NewHeadlinesProvider() sinty.OverviewWidgetProvider {
+    match process.Executable() {
+        Ok(executable): { i18n.BindDomain(domain(), path.Join(path.Parent(path.Parent(executable)), "share/locale")) }
+        Err(_): {}
+    }
+    sinty.NewOverviewWidgetProvider(
+        "news.headlines",
+        "dev.sinty.news",
+        tr("Headlines"),
+        "dev.sinty.news",
+        sizes(),
+        fn(instance String, size sinty.WidgetSize, $config Option<sinty.Variant>) sit.WidgetRef {
+            discard instance
+            discard config
+            newHeadlinesInstance(size)
+        },
+        fn(instance String) void { discard instance },
+        fn(instance String) bool {
+            discard instance
+            false
+        }
+    )
+}
+
+struct headline implements col.Cloner<headline> {
+    key String
+    title String
+    source String
+    published i64
+    unread bool
+
+    fn Clone(self) headline {
+        headline {
+            key = text.Copy(self.key) title = text.Copy(self.title) source = text.Copy(self.source) published = self.published
+            unread = self.unread
+        }
+    }
+}
+
+struct headlinesInstance {
+    root sit.Box
+    list sit.Box
+    empty sit.Label
+    limit i32
+}
+
+struct headlinesState {
+    timer u32
+    height i32
+    generation i32
+    watch Option<sinty.FileWatch>
+}
+
+@threadlocal
+var instances col.Map<headlinesState> = col.NewMap<headlinesState>()
+
+fn change(card headlinesInstance, apply fn(&headlinesState) void) void {
+    const key = sinty.WidgetKey(card.root)
+    instances.Edit(fn(&all col.Map<headlinesState>) void capture(key, apply) { discard all.Edit(key, apply) })
+}
+
+fn newHeadlinesInstance(size sinty.WidgetSize) sit.WidgetRef {
+    const root = sit.NewBox(.Vertical, 6)
+    root.AddCssClass("overview-widget-card")
+    root.SetHexpand(true)
+    root.SetVexpand(true)
+
+    const header = sit.NewLabel(tr("Headlines"))
+    header.AddCssClass("heading")
+    header.SetHalign(.Start)
+    header.SetMarginStart(14)
+    header.SetMarginTop(10)
+    root.Append(header)
+
+    const list = sit.NewBox(.Vertical, 2)
+    list.SetMarginStart(8)
+    list.SetMarginEnd(8)
+    list.SetMarginBottom(8)
+    list.SetVexpand(true)
+    root.Append(list)
+
+    const empty = sit.NewLabel(tr("No feeds. Subscribe in News."))
+    empty.AddCssClass("dim-label")
+    empty.SetWrap(true)
+    empty.SetJustify(.Center)
+    empty.SetVexpand(true)
+    empty.SetMarginStart(14)
+    empty.SetMarginEnd(14)
+    root.Append(empty)
+
+    const limit = 16 if size.H >= 4 else 8
+    const card = headlinesInstance { root = root list = list empty = empty limit = limit }
+    const key = sinty.WidgetKey(root)
+    instances.Edit(fn(&all col.Map<headlinesState>) void capture(key) {
+        all.Set(key, headlinesState { timer = 0 height = -1 generation = 0 watch = .None })
+    })
+    const watch = sinty.WatchPath(path.Join(newsDirectory(), "articles"), true, fn(file String, other String, event sinty.FileEvent) void capture(card) {
+        discard file
+        discard other
+        if matters(event) { scheduleReload(card) }
+    })
+    var held = watch
+    change(card, fn(&state headlinesState) void capture(&held) { state.watch = replace held with .None })
+    discard root.OnAllocated(fn() void capture(card) {
+        const height = card.root.GetHeight()
+        var moved = false
+        change(card, fn(&state headlinesState) void capture(height, &moved) {
+            moved = state.height != height
+            state.height = height
+        })
+        if moved { fitLater(card) }
+    })
+    discard root.OnDestroy(fn() void capture(card, $key) {
+        change(card, fn(&state headlinesState) void {
+            if state.timer != 0 { discard sit.RemoveSource(state.timer) }
+            state.timer = 0
+            const held = replace state.watch with .None else { return }
+            held.Stop()
+        })
+        instances.Edit(fn(&all col.Map<headlinesState>) void capture(key) { discard all.Remove(key) })
+    })
+    reload(card)
+    root.AsWidget()
+}
+
+fn matters(event sinty.FileEvent) bool {
+    match event {
+        ChangesDone: true
+        Created: true
+        Deleted: true
+        _: false
+    }
+}
+
+fn newsDirectory() String { path.Join(gio.XdgUserDataDir(), "singularity-news") }
+
+fn scheduleReload(card headlinesInstance) void {
+    change(card, fn(&state headlinesState) void capture(card) {
+        if state.timer != 0 { discard sit.RemoveSource(state.timer) }
+        state.timer = sit.AddTimeout(sit.PriorityDefault(), 1500, fn() bool capture(card) {
+            change(card, fn(&state headlinesState) void { state.timer = 0 })
+            reload(card)
+            false
+        })
+    })
+}
+
+fn reload(card headlinesInstance) void {
+    var ticket = 0
+    change(card, fn(&state headlinesState) void capture(&ticket) {
+        state.generation += 1
+        ticket = state.generation + 0
+    })
+    const directory = newsDirectory()
+    const limit = card.limit
+    const wanted = ticket
+    discard sinty.RunWithResult<col.Vec<headline>>(
+        fn() col.Vec<headline> capture($directory, limit) { loadHeadlines(directory, limit) },
+        fn(found col.Vec<headline>) void capture(card, wanted) {
+            var latest = false
+            change(card, fn(&state headlinesState) void capture(wanted, &latest) { latest = state.generation == wanted })
+            if latest { showHeadlines(card, found) }
+        }
+    )
+}
+
+fn loadHeadlines(directory String, limit i32) col.Vec<headline> {
+    var all = col.NewVec<headline>()
+    const meta = path.Join(directory, "feeds.json")
+    if !gio.FileTest(meta, gio.FileTestExists()) return all
+    const parser = jsondoc.NewParser()
+    const loaded = parser.LoadFromFile(meta) else problem {
+        gio.Warning(domain(), "news widget: " + problem.Message)
+        return all
+    }
+    discard loaded
+    const root = parser.GetRoot()
+    if root.IsNull() || !root.IsObject() return all
+    const object = root.GetObject()
+    if !object.HasMember("feeds") return all
+    const feeds = object.GetArrayMember("feeds")
+    var index u32 = 0
+    while index < feeds.GetLength() {
+        const node = feeds.GetElement(index)
+        index += 1
+        if !node.IsObject() continue
+        const feed = node.GetObject()
+        const id = feed.GetStringMemberWithDefault("id", "")
+        if id == "" continue
+        readFeed(directory, id, sourceOf(feed), &all)
+    }
+    all.Sort(fn(first headline, second headline) i32 {
+        if first.published > second.published return -1
+        if first.published < second.published return 1
+        0
+    })
+    while all.Len() > limit { discard all.Pop() }
+    all
+}
+
+/// Names a feed by its title, or by the host of its address.
+fn sourceOf(feed jsondoc.Object) String {
+    const title = feed.GetStringMemberWithDefault("title", "")
+    if title != "" return title
+    const url = feed.GetStringMemberWithDefault("url", "")
+    const parts = gio.ParseUri(url) else { return url }
+    const host = parts.Host else { return url }
+    text.Copy(host)
+}
+
+fn readFeed(directory String, id String, source String, &into col.Vec<headline>) void {
+    const file = path.Join(path.Join(directory, "articles"), id + ".json")
+    if !gio.FileTest(file, gio.FileTestExists()) return
+    const parser = jsondoc.NewParser()
+    const loaded = parser.LoadFromFile(file) else problem {
+        gio.Warning(domain(), "news widget: " + problem.Message)
+        return
+    }
+    discard loaded
+    const root = parser.GetRoot()
+    if root.IsNull() || !root.IsArray() return
+    const items = root.GetArray()
+    var index u32 = 0
+    while index < items.GetLength() {
+        const node = items.GetElement(index)
+        index += 1
+        if !node.IsObject() continue
+        const article = node.GetObject()
+        const guid = article.GetStringMemberWithDefault("guid", "")
+        const title = gio.StrStrip(article.GetStringMemberWithDefault("title", ""))
+        if guid == "" || title == "" continue
+        into.Push(headline {
+            key = id + "\n" + guid title = title source = text.Copy(source)
+            published = article.GetIntMemberWithDefault("published", 0) unread = article.GetBooleanMemberWithDefault("unread", true)
+        })
+    }
+}
+
+fn fitLater(card headlinesInstance) void {
+    discard sit.AddIdle(sit.PriorityDefaultIdle(), fn() bool capture(card) {
+        if card.root.IsAlive() { fitRows(card) }
+        false
+    })
+}
+
+/// Hides the rows that do not fit whole.
+fn fitRows(card headlinesInstance) void {
+    const room = card.list.GetHeight()
+    if room <= 0 return
+    var used = 0
+    var full = false
+    var next = card.list.GetFirstChild()
+    while true {
+        const child = next else { break }
+        const size = child.Measure(.Vertical, card.list.GetWidth())
+        const fits = !full && used + size.Natural <= room
+        if fits { used += size.Natural + card.list.GetSpacing() } else { full = true }
+        child.SetChildVisible(fits)
+        next = child.GetNextSibling()
+    }
+}
+
+fn showHeadlines(card headlinesInstance, headlines col.Vec<headline>) void {
+    if !card.root.IsAlive() return
+    while true {
+        const child = card.list.GetFirstChild() else { break }
+        card.list.Remove(child)
+    }
+    card.empty.SetVisible(headlines.Len() == 0)
+    card.list.SetVisible(headlines.Len() > 0)
+    headlines.Each(fn(_ i32, item headline) void capture(card) { card.list.Append(newRow(item)) })
+    fitLater(card)
+}
+
+fn newRow(item headline) sit.Button {
+    const button = sit.NewButton()
+    button.AddCssClass("flat")
+    button.SetTooltipText(item.title)
+    const box = sit.NewBox(.Vertical, 1)
+    const title = sit.NewLabel(item.title)
+    title.SetXalign(0.0)
+    title.SetEllipsize(.End)
+    if item.unread { title.AddCssClass("heading") }
+    box.Append(title)
+    const when = relative(item.published)
+    const line = item.source + " · " + when if when != "" else text.Copy(item.source)
+    const source = sit.NewLabel(line)
+    source.SetXalign(0.0)
+    source.SetEllipsize(.End)
+    source.AddCssClass("caption")
+    source.AddCssClass("dim-label")
+    box.Append(source)
+    button.SetChild(box)
+    const key = text.Copy(item.key)
+    discard button.OnClicked(fn() void capture($key) { openArticle(key) })
+    button
+}
+
+/// Says how long ago something was published, or on which day.
+fn relative(stamp i64) String {
+    if stamp <= 0 return ""
+    const age = gio.GetRealTime() / 1000000 - stamp
+    if age < 3600 {
+        const minutes = 1 if age < 120 else i32.From(age / 60) else { 1 }
+        return gio.StrdupPrintf(i18n.TrNIn(domain(), "%d minute ago", "%d minutes ago", minutes), [gio.PrintfD(i64.From(minutes))])
+    }
+    if age < 86400 {
+        const hours = i32.From(age / 3600) else { 1 }
+        return gio.StrdupPrintf(i18n.TrNIn(domain(), "%d hour ago", "%d hours ago", hours), [gio.PrintfD(i64.From(hours))])
+    }
+    const day = gio.NewDateTimeFromUnixLocal(stamp) else { return "" }
+    day.Format("%x")
+}
+
+fn warnWidget(message String) void { gio.Warning(domain(), "news widget: " + message) }
+
+fn openArticle(key String) void {
+    const bus = sinty.SessionBus() else { return }
+    var values = sinty.NewVariantBuilder("av")
+    values.Add(sinty.VariantBoxed(sinty.VariantText(key)))
+    var platform = sinty.NewVariantBuilder("a{sv}")
+    const arguments = sinty.VariantTuple3(sinty.VariantText("open-article"), values.End(), platform.End())
+    bus.CallWith("dev.sinty.news", "/dev/sinty/news", "org.freedesktop.Application", "ActivateAction", arguments, 0, 10000,
+        fn(reply Option<sinty.Variant>, problem String) void {
+            if reply.IsNone() { warnWidget(problem) }
+        })
+}

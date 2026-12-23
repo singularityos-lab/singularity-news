@@ -1,0 +1,519 @@
+package news
+
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.platform
+import sinty.values
+import std.text as strings
+
+struct savedArticleData {
+    id String
+    key String
+    sourceName String
+    title String
+    link String
+    author String
+    thumbnail String
+    excerpt String
+    published i64
+    savedAt i64
+    size i64
+    full bool
+    images cells.Map<String, String>
+}
+
+struct SavedArticle implements cells.Handle<SavedArticle> {
+    cell cells.Cell<savedArticleData>
+
+    fn Clone(self) SavedArticle { SavedArticle { cell = self.cell.Clone() } }
+
+    fn Same(self, other SavedArticle) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data savedArticleData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Key(self) String { cells.Read(self.cell, fn(data savedArticleData) String { strings.Copy(data.key) }) }
+
+    fn SetKey(self, value String) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.key = strings.Copy(value) }) }
+
+    fn SourceName(self) String { cells.Read(self.cell, fn(data savedArticleData) String { strings.Copy(data.sourceName) }) }
+
+    fn SetSourceName(self, value String) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.sourceName = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data savedArticleData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Link(self) String { cells.Read(self.cell, fn(data savedArticleData) String { strings.Copy(data.link) }) }
+
+    fn SetLink(self, value String) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.link = strings.Copy(value) }) }
+
+    fn Author(self) String { cells.Read(self.cell, fn(data savedArticleData) String { strings.Copy(data.author) }) }
+
+    fn SetAuthor(self, value String) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.author = strings.Copy(value) }) }
+
+    fn Thumbnail(self) String { cells.Read(self.cell, fn(data savedArticleData) String { strings.Copy(data.thumbnail) }) }
+
+    fn SetThumbnail(self, value String) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.thumbnail = strings.Copy(value) }) }
+
+    fn Excerpt(self) String { cells.Read(self.cell, fn(data savedArticleData) String { strings.Copy(data.excerpt) }) }
+
+    fn SetExcerpt(self, value String) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.excerpt = strings.Copy(value) }) }
+
+    fn Published(self) i64 { cells.Read(self.cell, fn(data savedArticleData) i64 { data.published }) }
+
+    fn SetPublished(self, value i64) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.published = value }) }
+
+    fn SavedAt(self) i64 { cells.Read(self.cell, fn(data savedArticleData) i64 { data.savedAt }) }
+
+    fn SetSavedAt(self, value i64) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.savedAt = value }) }
+
+    fn Size(self) i64 { cells.Read(self.cell, fn(data savedArticleData) i64 { data.size }) }
+
+    fn SetSize(self, value i64) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.size = value }) }
+
+    fn Full(self) bool { cells.Read(self.cell, fn(data savedArticleData) bool { data.full }) }
+
+    fn SetFull(self, value bool) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.full = value }) }
+
+    fn Images(self) cells.Map<String, String> { cells.Read(self.cell, fn(data savedArticleData) cells.Map<String, String> { data.images.Clone() }) }
+
+    fn SetImages(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data savedArticleData) void capture(value) { data.images = value.Clone() }) }
+}
+
+fn NoSavedArticle() SavedArticle { SavedArticle { cell = cells.NullCell<savedArticleData>() } }
+
+fn savedArticleFields() savedArticleData {
+
+    savedArticleData {
+        id = ""
+        key = ""
+        sourceName = ""
+        title = ""
+        link = ""
+        author = ""
+        thumbnail = ""
+        excerpt = ""
+        published = 0
+        savedAt = 0
+        size = 0
+        full = false
+        images = cells.TextTable()
+    }
+}
+
+fn freshSavedArticle() SavedArticle {
+
+    SavedArticle { cell = cells.NewCell(savedArticleFields()) }
+}
+
+fn NewSavedArticle() SavedArticle {
+    const made = freshSavedArticle()
+    made
+}
+
+struct savedStoreData {
+    dir String
+    limitBytes i64
+    items cells.List<SavedArticle>
+    changedEvent cells.Signal<bool>
+}
+
+struct SavedStore implements cells.Handle<SavedStore> {
+    cell cells.Cell<savedStoreData>
+
+    fn Clone(self) SavedStore { SavedStore { cell = self.cell.Clone() } }
+
+    fn Same(self, other SavedStore) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Dir(self) String { cells.Read(self.cell, fn(data savedStoreData) String { strings.Copy(data.dir) }) }
+
+    fn SetDir(self, value String) void { self.cell.Edit(fn(&data savedStoreData) void capture(value) { data.dir = strings.Copy(value) }) }
+
+    fn LimitBytes(self) i64 { cells.Read(self.cell, fn(data savedStoreData) i64 { data.limitBytes }) }
+
+    fn SetLimitBytes(self, value i64) void { self.cell.Edit(fn(&data savedStoreData) void capture(value) { data.limitBytes = value }) }
+
+    fn Items(self) cells.List<SavedArticle> { cells.Read(self.cell, fn(data savedStoreData) cells.List<SavedArticle> { data.items.Clone() }) }
+
+    fn SetItems(self, value cells.List<SavedArticle>) void { self.cell.Edit(fn(&data savedStoreData) void capture(value) { data.items = value.Clone() }) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data savedStoreData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data savedStoreData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data savedStoreData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data savedStoreData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn IndexPath(self) String {
+        return values.JoinPath([self.Dir(), "index.json"])
+    }
+
+    fn ItemDir(self, id String) String {
+        return values.JoinPath([self.Dir(), strings.Copy(id)])
+    }
+
+    fn ContentPath(self, s SavedArticle) String {
+        return values.JoinPath([self.ItemDir(s.IdValue()), "article.html"])
+    }
+
+    fn ImagePath(self, s SavedArticle, file String) String {
+        return values.JoinPath([self.ItemDir(s.IdValue()), strings.Copy(file)])
+    }
+
+    fn Find(self, key String) SavedArticle {
+        for s in self.Items().Items() {
+            if s.Key() == key return s
+        }
+        return NoSavedArticle()
+    }
+
+    fn IsSaved(self, key String) bool {
+        return !self.Find(key).IsNull()
+    }
+
+    fn TotalSize(self) i64 {
+        var n i64 = 0
+        for s in self.Items().Items() {
+            n += s.Size()
+        }
+        return n
+    }
+
+    fn Sorted(self) cells.List<SavedArticle> {
+        const list = cells.Handles<SavedArticle>()
+        list.AddAll(self.Items())
+        list.Sort(fn(a SavedArticle, b SavedArticle) i32 {
+            -1 if a.SavedAt() > b.SavedAt() else (1 if a.SavedAt() < b.SavedAt() else strings.Compare(a.Title(), b.Title()))
+        })
+        return list
+    }
+
+    fn ContentOf(self, s SavedArticle) String {
+        var text Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile(self.ContentPath(s)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            return cells.OrEmpty(text)
+        }
+        match failure {
+            Some(e): {
+                return ""
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn ToArticle(self, s SavedArticle) Article {
+        const a = NewArticle()
+        a.SetFeedId(SavedStoreFeedId())
+        a.SetGuid(s.Key())
+        a.SetTitle(s.Title())
+        a.SetLink(s.Link())
+        a.SetAuthor(s.Author())
+        a.SetThumbnail(s.Thumbnail())
+        a.SetPublished(s.SavedAt() if s.SavedAt() > 0 && s.Published() == 0 else s.Published())
+        a.SetSourceName(s.SourceName())
+        a.SetUnread(false)
+        a.ApplyContent(self.ContentOf(s))
+        return a
+    }
+
+    fn LocalImages(self, s SavedArticle) cells.Map<String, String> {
+        const map = cells.TextTable()
+        const table = s.Images()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            map.Set(strings.Copy(key), self.ImagePath(s, entry))
+        }
+        return map
+    }
+
+    fn Add(self, a Article, sourceName String, html String, full bool, images cells.Map<String, values.Octets>, now i64) Result<SavedArticle, values.Fault> {
+        const old = self.Find(a.Key())
+        if !old.IsNull() {
+            self.RemoveFiles(old)
+        }
+        if !old.IsNull() {
+            discard self.Items().Remove(old)
+        }
+        const s = NewSavedArticle()
+        s.SetKey(a.Key())
+        s.SetIdValue(SavedStoreIdFor(a.Key()))
+        s.SetSourceName(strings.Copy(sourceName))
+        s.SetTitle(a.Title())
+        s.SetLink(a.Link())
+        s.SetAuthor(a.Author())
+        s.SetThumbnail(a.Thumbnail())
+        s.SetPublished(a.Published())
+        s.SetSavedAt(now)
+        s.SetFull(full)
+        s.SetExcerpt(Excerpt(html, 220))
+        var size = i64.From(cells.Length(html))
+        if size > self.LimitBytes() {
+            return .Err(values.NewFault("Singularity.Apps.News.SavedError.TOO_LARGE", i18n.Tr("This article exceeds the space for saved articles.")))
+        }
+        const folder = self.ItemDir(s.IdValue())
+        if values.MakeDirectories(folder) != 0 {
+            return .Err(values.NewFault("Singularity.Apps.News.SavedError.WRITE", i18n.Fill1(i18n.Tr("Could not create %s."), folder)))
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.WriteFile(self.ContentPath(s), values.OctetsOfText(html)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            for key in images.Keys().Items() {
+                const entry = images.At(key)
+                const bytes = i64.From(entry.Size())
+                if size + bytes > self.LimitBytes() continue
+                const file = "img-" + platform.ComputeForText(platform.ChecksumType.Sha1, key)
+                const got2 = values.WriteFile(self.ImagePath(s, file), values.OctetsOfText(cells.Substring(entry.Text(), 0, values.IntOfI64(i64.From(entry.Size()))))) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                s.Images().Set(strings.Copy(key), strings.Copy(file))
+                size += bytes
+            }
+            if !failure.IsNone() break
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.FileError") {
+                    const e = raised.Clone()
+                    self.RemoveFiles(s)
+                    return .Err(values.NewFault("Singularity.Apps.News.SavedError.WRITE", e.Message))
+                } else {
+                    return .Err(raised.Clone())
+                }
+            }
+            None: {}
+        }
+        s.SetSize(size)
+        self.Items().Add(s.Clone())
+        discard self.EnforceLimit(s)
+        self.SaveIndex()
+        self.EmitChanged()
+        return .Ok(s)
+    }
+
+    fn EnforceLimit(self, keep SavedArticle) cells.List<SavedArticle> {
+        const evicted = cells.Handles<SavedArticle>()
+        const oldest = cells.Handles<SavedArticle>()
+        oldest.AddAll(self.Items())
+        oldest.Sort(fn(a SavedArticle, b SavedArticle) i32 {
+            -1 if a.SavedAt() < b.SavedAt() else (1 if a.SavedAt() > b.SavedAt() else 0)
+        })
+        var total = self.TotalSize()
+        for s in oldest.Items() {
+            if total <= self.LimitBytes() break
+            if s.Same(keep) continue
+            total -= s.Size()
+            self.RemoveFiles(s)
+            discard self.Items().Remove(s)
+            evicted.Add(s.Clone())
+        }
+        if evicted.Size() > 0 {
+            self.SaveIndex()
+        }
+        return evicted
+    }
+
+    fn Remove(self, s SavedArticle) void {
+        self.RemoveFiles(s)
+        discard self.Items().Remove(s)
+        self.SaveIndex()
+        self.EmitChanged()
+    }
+
+    fn RemoveFiles(self, s SavedArticle) void {
+        discard values.RemoveFile(self.ContentPath(s))
+        for file in s.Images().Values().Items() {
+            discard values.RemoveFile(self.ImagePath(s, file))
+        }
+        discard values.RemoveFile(self.ItemDir(s.IdValue()))
+    }
+
+    fn Load(self) void {
+        self.Items().Clear()
+        const p = jsondoc.NewParser()
+        var failure Option<values.Fault> = .None
+        while true {
+            if !values.FileExists(self.IndexPath()) return
+            const got = p.LoadFromFile(self.IndexPath()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Could not read saved articles: " + e.Message)
+                return
+            }
+            None: {}
+        }
+        const root = p.GetRoot()
+        if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Array return
+        for n in root.GetArray().GetElements().Items() {
+            if n.GetNodeType() != jsondoc.NodeType.Object continue
+            const o = n.GetObject()
+            const s = NewSavedArticle()
+            s.SetKey(SavedStoreSget(o, "key"))
+            if s.Key() == "" continue
+            s.SetIdValue(SavedStoreIdFor(s.Key()))
+            s.SetSourceName(SavedStoreSget(o, "source"))
+            s.SetTitle(SavedStoreSget(o, "title"))
+            s.SetLink(SavedStoreSget(o, "link"))
+            s.SetAuthor(SavedStoreSget(o, "author"))
+            s.SetThumbnail(SavedStoreSget(o, "thumbnail"))
+            s.SetExcerpt(SavedStoreSget(o, "excerpt"))
+            s.SetPublished(SavedStoreIget(o, "published"))
+            s.SetSavedAt(SavedStoreIget(o, "saved_at"))
+            s.SetSize(SavedStoreIget(o, "size"))
+            s.SetFull(o.HasMember("full") && o.GetMember("full").GetValueKind() == jsondoc.ValueKind.Bool && o.GetBooleanMember("full"))
+            if o.HasMember("images") && o.GetMember("images").GetNodeType() == jsondoc.NodeType.Object {
+                const im = o.GetObjectMember("images")
+                for url in im.GetMembers().Items() {
+                    const file = SavedStoreSget(im, url)
+                    if file != "" && !strings.Contains(file, "/") {
+                        s.Images().Set(strings.Copy(url), strings.Copy(file))
+                    }
+                }
+            }
+            if !values.FileExists(self.ContentPath(s)) continue
+            self.Items().Add(s.Clone())
+        }
+    }
+
+    fn SaveIndex(self) void {
+        const b = jsondoc.NewBuilder()
+        b.BeginArray()
+        for s in self.Items().Items() {
+            b.BeginObject()
+            b.SetMemberName("key")
+            b.AddStringValue(s.Key())
+            b.SetMemberName("source")
+            b.AddStringValue(s.SourceName())
+            b.SetMemberName("title")
+            b.AddStringValue(s.Title())
+            b.SetMemberName("link")
+            b.AddStringValue(s.Link())
+            b.SetMemberName("author")
+            b.AddStringValue(s.Author())
+            b.SetMemberName("thumbnail")
+            b.AddStringValue(s.Thumbnail())
+            b.SetMemberName("excerpt")
+            b.AddStringValue(s.Excerpt())
+            b.SetMemberName("published")
+            b.AddIntValue(s.Published())
+            b.SetMemberName("saved_at")
+            b.AddIntValue(s.SavedAt())
+            b.SetMemberName("size")
+            b.AddIntValue(s.Size())
+            b.SetMemberName("full")
+            b.AddBooleanValue(s.Full())
+            b.SetMemberName("images")
+            b.BeginObject()
+            const table = s.Images()
+            for key in table.Keys().Items() {
+                const entry = table.At(key)
+                b.SetMemberName(key)
+                b.AddStringValue(entry)
+            }
+            b.EndObject()
+            b.EndObject()
+        }
+        b.EndArray()
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(b.GetRoot())
+        discard values.MakeDirectories(self.Dir())
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.WriteFile(self.IndexPath(), values.OctetsOfText(gen.ToData())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Could not save the saved articles list: " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoSavedStore() SavedStore { SavedStore { cell = cells.NullCell<savedStoreData>() } }
+
+fn savedStoreFields() savedStoreData {
+
+    savedStoreData {
+        dir = ""
+        limitBytes = i64.From(250 * 1024 * 1024)
+        items = cells.Handles<SavedArticle>()
+        changedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshSavedStore() SavedStore {
+
+    SavedStore { cell = cells.NewCell(savedStoreFields()) }
+}
+
+fn NewSavedStore(dir String) SavedStore {
+    const made = freshSavedStore()
+    made.SetDir(strings.Copy(dir))
+    made
+}
+
+fn SavedStoreFeedId() String { "saved" }
+
+fn SavedStoreDefaultDir() String {
+    return values.JoinPath([values.UserDataDirectory(), "singularity-news", "saved"])
+}
+
+fn SavedStoreIdFor(key String) String {
+    return platform.ComputeForText(platform.ChecksumType.Sha1, key)
+}
+
+fn SavedStoreSget(o jsondoc.Object, k String) String {
+    return o.GetStringMember(k) if o.HasMember(k) && o.GetMember(k).GetValueKind() == jsondoc.ValueKind.Text else ""
+}
+
+fn SavedStoreIget(o jsondoc.Object, k String) i64 {
+    return o.GetIntMember(k) if o.HasMember(k) && o.GetMember(k).GetValueKind() == jsondoc.ValueKind.Int else 0
+}
+
+fn SavedStoreImageUrls(html String, baseUrl String, thumbnail String) cells.List<String> {
+    const urls = cells.Texts()
+    for b in Render(html, baseUrl).Items() {
+        if b.Kind() == BlockKind.Image && !urls.Contains(b.Src()) {
+            urls.Add(b.Src())
+        }
+    }
+    if thumbnail != "" && !urls.Contains(thumbnail) {
+        urls.Add(strings.Copy(thumbnail))
+    }
+    return urls
+}

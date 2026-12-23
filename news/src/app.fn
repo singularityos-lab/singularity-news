@@ -1,0 +1,516 @@
+package news
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import sit
+import sit.gio as gio
+import std.text as strings
+import texts
+
+struct newsAppData {
+    store Store
+    refresher Refresher
+    settings appcore.Settings
+    saved SavedStore
+    fullText FullText
+    mute MuteList
+    muteDims bool
+    shownBadge i64
+    addFeedPending bool
+    host Option<sinty.AppHost>
+    windows cells.List<NewsWindow>
+    muteChangedEvent cells.Signal<bool>
+}
+
+/// The News application: its data, its settings and its windows.
+struct NewsApp implements cells.Handle<NewsApp> {
+    cell cells.Cell<newsAppData>
+
+    fn Clone(self) NewsApp { NewsApp { cell = self.cell.Clone() } }
+
+    fn Same(self, other NewsApp) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Store(self) Store { cells.Read(self.cell, fn(data newsAppData) Store { data.store.Clone() }) }
+
+    fn SetStore(self, value Store) void { self.cell.Edit(fn(&data newsAppData) void capture(value) { data.store = value.Clone() }) }
+
+    fn Refresher(self) Refresher { cells.Read(self.cell, fn(data newsAppData) Refresher { data.refresher.Clone() }) }
+
+    fn SetRefresher(self, value Refresher) void { self.cell.Edit(fn(&data newsAppData) void capture(value) { data.refresher = value.Clone() }) }
+
+    fn Settings(self) appcore.Settings { cells.Read(self.cell, fn(data newsAppData) appcore.Settings { data.settings.Clone() }) }
+
+    fn SetSettings(self, value appcore.Settings) void { self.cell.Edit(fn(&data newsAppData) void capture(value) { data.settings = value.Clone() }) }
+
+    fn Saved(self) SavedStore { cells.Read(self.cell, fn(data newsAppData) SavedStore { data.saved.Clone() }) }
+
+    fn SetSaved(self, value SavedStore) void { self.cell.Edit(fn(&data newsAppData) void capture(value) { data.saved = value.Clone() }) }
+
+    fn FullText(self) FullText { cells.Read(self.cell, fn(data newsAppData) FullText { data.fullText.Clone() }) }
+
+    fn SetFullText(self, value FullText) void { self.cell.Edit(fn(&data newsAppData) void capture(value) { data.fullText = value.Clone() }) }
+
+    fn Mute(self) MuteList { cells.Read(self.cell, fn(data newsAppData) MuteList { data.mute.Clone() }) }
+
+    fn SetMute(self, value MuteList) void { self.cell.Edit(fn(&data newsAppData) void capture(value) { data.mute = value.Clone() }) }
+
+    fn MuteDims(self) bool { cells.Read(self.cell, fn(data newsAppData) bool { data.muteDims }) }
+
+    fn SetMuteDims(self, value bool) void { self.cell.Edit(fn(&data newsAppData) void capture(value) { data.muteDims = value }) }
+
+    fn ShownBadge(self) i64 { cells.Read(self.cell, fn(data newsAppData) i64 { data.shownBadge }) }
+
+    fn SetShownBadge(self, value i64) void { self.cell.Edit(fn(&data newsAppData) void capture(value) { data.shownBadge = value }) }
+
+    /// Returns what connects the application to the desktop.
+    fn Host(self) sinty.AppHost { cells.Read(self.cell, fn(data newsAppData) sinty.AppHost { values.Must(data.host) }) }
+
+    fn Native(self) sit.Application { self.Host().Application.Native }
+
+    fn Windows(self) cells.List<NewsWindow> { cells.Read(self.cell, fn(data newsAppData) cells.List<NewsWindow> { data.windows.Clone() }) }
+
+    /// Returns the News window around a toolkit window, null for any other one.
+    fn WindowAround(self, window sit.Window) NewsWindow {
+        const wanted = window.Id()
+        for known in self.Windows().Items() {
+            const id = known.Window().Id()
+            if id.Slot == wanted.Slot && id.Generation == wanted.Generation return known
+        }
+        NoNewsWindow()
+    }
+
+    fn ActiveWindow(self) NewsWindow {
+        const active = self.Native().GetActiveWindow() else { return NoNewsWindow() }
+        self.WindowAround(active)
+    }
+
+    fn AddFeedPending(self) bool { cells.Read(self.cell, fn(data newsAppData) bool { data.addFeedPending }) }
+
+    fn SetAddFeedPending(self, value bool) void { self.cell.Edit(fn(&data newsAppData) void capture(value) { data.addFeedPending = value }) }
+
+    fn OnMuteChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data newsAppData) cells.Signal<bool> { data.muteChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitMuteChanged(self) void { cells.Read(self.cell, fn(data newsAppData) cells.Signal<bool> { data.muteChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetMuteChanged(self, id u64) void { cells.Read(self.cell, fn(data newsAppData) cells.Signal<bool> { data.muteChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data newsAppData) cells.Signal<bool> { data.muteChangedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Startup(self) void {
+        self.SetStore(NewStore(StoreDefaultDir()))
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = self.Store().Load() else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Could not load subscriptions: " + e.Message)
+            }
+            None: {}
+        }
+        self.SetSettings(appcore.NewSettings("dev.sinty.news"))
+        if self.Store().LegacySettings() {
+            self.MigrateSettings()
+        }
+        self.ApplySettings()
+        const owner = self.Clone()
+        discard self.Settings().OnChanged("", fn(key String) void capture($owner) {
+            owner.ApplySettings()
+        })
+        self.SetRefresher(NewRefresher(self.Store()))
+        self.SetSaved(NewSavedStore(SavedStoreDefaultDir()))
+        self.Saved().Load()
+        NewsIntentsInstall(self)
+        self.Saved().SetLimitBytes(i64.From(self.Settings().GetInt("saved-limit-mb")) * 1000 * 1000)
+        for s in self.Saved().Items().Items() {
+            ImageCacheGetDefault().RegisterLocal(self.Saved().LocalImages(s))
+        }
+        self.SetFullText(NewFullText(self.Refresher().Fetcher(), .None))
+        self.FullText().Prune(60)
+        self.LoadMute()
+        const owner2 = self.Clone()
+        discard self.Settings().OnChanged("muted-words", fn(key String) void capture($owner2) {
+            owner2.LoadMute()
+        })
+        const owner3 = self.Clone()
+        discard self.Settings().OnChanged("muted-action", fn(key String) void capture($owner3) {
+            owner3.LoadMute()
+        })
+        const owner4 = self.Clone()
+        discard self.Settings().OnChanged("saved-limit-mb", fn(key String) void capture($owner4) {
+            owner4.Saved().SetLimitBytes(i64.From(owner4.Settings().GetInt("saved-limit-mb")) * 1000 * 1000)
+            if owner4.Saved().EnforceLimit(NoSavedArticle()).Size() > 0 {
+                owner4.Saved().EmitChanged()
+            }
+        })
+        ImageCacheGetDefault().Prune(30)
+        self.Host().AddIcons("singularity-news/icons")
+        sinty.LoadCss(NewsAppCss())
+        const menu = sit.NewMenu()
+        const file = sit.NewMenu()
+        const f1 = sit.NewMenu()
+        f1.Append(.Some(i18n.Tr("Add Feed…")), .Some("win.add"))
+        f1.Append(.Some(i18n.Tr("New Folder…")), .Some("win.new-folder"))
+        file.AppendSection(.None, f1)
+        const f2 = sit.NewMenu()
+        f2.Append(.Some(i18n.Tr("Import OPML…")), .Some("win.import"))
+        f2.Append(.Some(i18n.Tr("Export OPML…")), .Some("win.export"))
+        file.AppendSection(.None, f2)
+        const f3 = sit.NewMenu()
+        f3.Append(.Some(i18n.Tr("Close Window")), .Some("win.close"))
+        f3.Append(.Some(i18n.Tr("Quit")), .Some("app.quit"))
+        file.AppendSection(.None, f3)
+        menu.AppendSubmenu(.Some(i18n.Tr("File")), file)
+        const editValue = sit.NewMenu()
+        const e1 = sit.NewMenu()
+        e1.Append(.Some(i18n.Tr("Find")), .Some("win.find"))
+        editValue.AppendSection(.None, e1)
+        const e2 = sit.NewMenu()
+        e2.Append(.Some(i18n.Tr("Mark as Read or Unread")), .Some("win.toggle-read"))
+        e2.Append(.Some(i18n.Tr("Star or Remove Star")), .Some("win.toggle-star"))
+        e2.Append(.Some(i18n.Tr("Mark All as Read")), .Some("win.mark-all-read"))
+        e2.Append(.Some(i18n.Tr("Save for Later")), .Some("win.save-later"))
+        editValue.AppendSection(.None, e2)
+        const e3 = sit.NewMenu()
+        e3.Append(.Some(i18n.Tr("Muted Words…")), .Some("win.muted-words"))
+        editValue.AppendSection(.None, e3)
+        const e4 = sit.NewMenu()
+        e4.Append(.Some(i18n.Tr("Settings")), .Some("app.settings"))
+        editValue.AppendSection(.None, e4)
+        menu.AppendSubmenu(.Some(i18n.Tr("Edit")), editValue)
+        const viewValue = sit.NewMenu()
+        const v1 = sit.NewMenu()
+        v1.Append(.Some(i18n.Tr("Next Article")), .Some("win.next"))
+        v1.Append(.Some(i18n.Tr("Previous Article")), .Some("win.previous"))
+        v1.Append(.Some(i18n.Tr("Open in Browser")), .Some("win.open-browser"))
+        v1.Append(.Some(i18n.Tr("Share…")), .Some("win.share"))
+        v1.Append(.Some(i18n.Tr("Show Full Article")), .Some("win.full-article"))
+        viewValue.AppendSection(.None, v1)
+        const v2 = sit.NewMenu()
+        v2.Append(.Some(i18n.Tr("Show Only Unread")), .Some("win.unread-only"))
+        v2.Append(.Some(i18n.Tr("Show Muted Articles")), .Some("win.show-muted"))
+        v2.Append(.Some(i18n.Tr("Saved Articles")), .Some("win.show-saved"))
+        v2.Append(.Some(i18n.Tr("Show Sidebar")), .Some("win.sidebar"))
+        viewValue.AppendSection(.None, v2)
+        const v3 = sit.NewMenu()
+        v3.Append(.Some(i18n.Tr("Refresh")), .Some("win.refresh"))
+        viewValue.AppendSection(.None, v3)
+        menu.AppendSubmenu(.Some(i18n.Tr("View")), viewValue)
+        self.Host().Application.SetMenubar(menu)
+        const owner5 = self.Clone()
+        discard self.Host().AddCommand("quit", fn() void capture($owner5) {
+            for w in owner5.Windows().Copy().Items() { w.Window().Close() }
+        })
+        const owner6 = self.Clone()
+        discard self.Host().AddValueCommand("open-article", "s", fn(param sinty.Variant) void capture($owner6) { owner6.OpenArticle(param.Text()) })
+        const owner7 = self.Clone()
+        discard self.Host().AddCommand("add-feed", fn() void capture($owner7) {
+            owner7.ShowWindow()
+            const w = owner7.ActiveWindow()
+            if !w.IsNull() { w.AddFeed("") }
+        })
+        if self.Settings().GetInt64("last-seen") == 0 {
+            discard self.Settings().SetInt64("last-seen", platform.DateTimeNowUtc().ToUnix())
+        }
+        const owner8 = self.Clone()
+        discard self.Store().OnCountsChanged(fn() void capture($owner8) { discard owner8.UpdateBadge() })
+        const owner9 = self.Clone()
+        discard self.Store().OnArticlesChanged(fn() void capture($owner9) { discard owner9.UpdateBadge() })
+        const owner10 = self.Clone()
+        discard self.Settings().OnChanged("last-seen", fn(value1 String) void capture($owner10) { discard owner10.UpdateBadge() })
+        self.UpdateBadge()
+        discard self.Host().AddCommand("settings", fn() void { discard sinty.OpenAppSettings("dev.sinty.news") })
+        self.Host().Application.SetAccels("app.quit", ["<Control>q"])
+        self.Host().Application.SetAccels("app.settings", ["<Control>comma"])
+        self.Host().Application.SetAccels("win.close", ["<Control>w"])
+        self.Host().Application.SetAccels("win.add", ["<Control>n", "<Control>l"])
+        self.Host().Application.SetAccels("win.import", ["<Control>o"])
+        self.Host().Application.SetAccels("win.export", ["<Control><Shift>s"])
+        self.Host().Application.SetAccels("win.find", ["<Control>f"])
+        self.Host().Application.SetAccels("win.refresh", ["<Control>r", "F5"])
+        self.Host().Application.SetAccels("win.mark-all-read", ["<Control><Shift>a"])
+        self.Host().Application.SetAccels("win.sidebar", ["F9"])
+        self.Host().Application.SetAccels("win.unread-only", ["<Control>u"])
+        self.Host().Application.SetAccels("win.save-later", ["<Control>d"])
+        self.Host().Application.SetAccels("win.muted-words", ["<Control><Shift>m"])
+        self.Host().Application.SetAccels("win.full-article", ["<Control>e"])
+        self.Host().Application.SetAccels("win.show-muted", ["<Control><Shift>h"])
+        self.Host().Application.SetAccels("win.show-saved", ["<Control><Shift>d"])
+    }
+
+    fn MigrateSettings(self) void {
+        discard self.Settings().SetInt("refresh-minutes", numeric.ClampInt(self.Store().RefreshMinutes(), 5, 1440))
+        discard self.Settings().SetBoolean("mark-read-on-open", self.Store().MarkReadOnOpen())
+        const days = self.Store().KeepDays()
+        discard self.Settings().SetString("keep-read", "forever" if days <= 0 else ("week" if days <= 7 else ("month" if days <= 30 else "three-months")))
+        gio.SettingsSync()
+        self.Store().SetLegacySettings(false)
+        self.Store().TouchMeta()
+    }
+
+    fn LoadMute(self) void {
+        self.SetMute(NewMuteListFromStrv(self.Settings().GetStrv("muted-words")))
+        self.SetMuteDims(self.Settings().GetString("muted-action") == "dim")
+        self.EmitMuteChanged()
+    }
+
+    fn ApplySettings(self) void {
+        self.Store().SetRefreshMinutes(self.Settings().GetInt("refresh-minutes"))
+        self.Store().SetMarkReadOnOpen(self.Settings().GetBoolean("mark-read-on-open"))
+        const keep = self.Settings().GetString("keep-read")
+        for i in range(0, NewsAppKeepIds().Size(), 1) {
+            if NewsAppKeepIds().At(i) == keep {
+                self.Store().SetKeepDays(NewsAppKeepDays().At(i))
+            }
+        }
+    }
+
+    fn ShowWindow(self) void {
+        if self.AddFeedPending() {
+            self.SetAddFeedPending(false)
+            self.Native().ActivateAction("add-feed", .None)
+            return
+        }
+        const active = self.Native().GetActiveWindow() else {
+            self.Adopt(NewNewsWindow(self)).Window().Present()
+            return
+        }
+        active.Present()
+    }
+
+    fn Adopt(self, w NewsWindow) NewsWindow {
+        self.Windows().Add(w.Clone())
+        const w2 = w.Clone()
+        const owner = self.Clone()
+        discard w.Window().OnNotify("is-active", fn() void capture($w2, $owner) {
+            if w2.Window().IsActive() { owner.MarkSeen() }
+        })
+        const w3 = w.Clone()
+        const owner2 = self.Clone()
+        discard w.Window().OnDestroy(fn() void capture($w3, $owner2) { discard owner2.Windows().Remove(w3) })
+        return w.Clone()
+    }
+
+    fn RebuildWindow(self, kind String, data sinty.Variant) Option<sit.Window> {
+        if kind != "news" return .None
+        for old in self.Windows().Copy().Items() { old.Window().Destroy() }
+        const w = self.Adopt(NewNewsWindow(self))
+        w.RestoreMigration(appcore.VariantFromSinty(data))
+        return .Some(w.Window())
+    }
+
+    fn OpenArticle(self, key String) void {
+        self.ShowWindow()
+        const w = self.ActiveWindow()
+        if !w.IsNull() {
+            w.OpenArticle(key)
+        }
+    }
+
+    fn SearchArticles(self, text String) void {
+        self.ShowWindow()
+        const w = self.ActiveWindow()
+        if !w.IsNull() {
+            w.SearchFor(text)
+        }
+    }
+
+    fn MarkSeen(self) void {
+        discard self.Settings().SetInt64("last-seen", platform.DateTimeNowUtc().ToUnix())
+    }
+
+    fn NewArticleCount(self) i32 {
+        const seen = self.Settings().GetInt64("last-seen")
+        var n = 0
+        for a in self.Store().Articles().Values().Items() {
+            if a.Unread() && a.Fetched() > seen && !self.Store().Feed(a.FeedId()).IsNull() {
+                n += 1
+            }
+        }
+        return n
+    }
+
+    fn UpdateBadge(self) void {
+        const bus = self.Host().Application.Bus() else { return }
+        const n = i64.From(self.NewArticleCount())
+        if n == self.ShownBadge() return
+        self.SetShownBadge(n)
+        const props = appcore.NewVariantBuilder("a{sv}")
+        props.AddEntry(appcore.VariantString("count"), appcore.VariantVariant(appcore.VariantInt64(n)))
+        props.AddEntry(appcore.VariantString("count-visible"), appcore.VariantVariant(appcore.VariantBoolean(n > 0)))
+        bus.Emit("/com/canonical/Unity/LauncherEntry", "com.canonical.Unity.LauncherEntry", "Update",
+            sinty.VariantTuple2(sinty.VariantText("application://dev.sinty.news.desktop"), appcore.SintyVariant(props.End())))
+    }
+
+    fn OpenFiles(self, files texts.List) void {
+        const w = self.ActiveWindow()
+        if w.IsNull() return
+        var index = 0
+        while index < files.Len() {
+            const uri = files.At(index)
+            index += 1
+            const f = platform.FileForUri(uri)
+            const lower = values.Down(uri)
+            if f.IsNative() {
+                if !strings.EndsWith(lower, ".opml") continue
+                const w2 = w.Clone()
+                fibers.Start(fn() void capture($w2, $f) { w2.ImportOpmlFile(f) })
+                continue
+            }
+            if strings.StartsWith(lower, "feed:") || strings.StartsWith(lower, "http://") || strings.StartsWith(lower, "https://") {
+                w.AddFeed(uri)
+            }
+        }
+    }
+
+    fn Shutdown(self) void {
+        if !self.Store().IsNull() {
+            self.Store().SaveNow()
+        }
+    }
+}
+
+fn NoNewsApp() NewsApp { NewsApp { cell = cells.NullCell<newsAppData>() } }
+
+fn newsAppFields() newsAppData {
+
+    newsAppData {
+        store = NoStore()
+        refresher = NoRefresher()
+        settings = appcore.NoSettings()
+        saved = NoSavedStore()
+        fullText = NoFullText()
+        mute = NewMuteList()
+        muteDims = false
+        shownBadge = -1
+        addFeedPending = false
+        host = .None
+        windows = cells.Handles<NewsWindow>()
+        muteChangedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn NewNewsApp(host sinty.AppHost) NewsApp {
+    const made = NewsApp { cell = cells.NewCell(newsAppFields()) }
+    made.cell.Edit(fn(&data newsAppData) void capture(host) { data.host = .Some(host) })
+    made
+}
+
+/// The application as the framework runs it.
+struct newsState implements sinty.AppState<newsState> {
+    app NewsApp
+
+    fn Startup(&self, host sinty.AppHost) void {
+        discard host
+        self.app.Startup()
+    }
+
+    fn CommandLine(&self, arguments texts.List, directory String) Option<sinty.StartupRequest> {
+        var rest = texts.NewList()
+        var index = 0
+        while index < arguments.Len() {
+            const argument = arguments.At(index)
+            index += 1
+            if argument == "--add-feed" {
+                self.app.SetAddFeedPending(true)
+                continue
+            }
+            rest.Append($argument)
+        }
+        sinty.CommandLineRequest(rest, directory)
+    }
+
+    fn BuildPlan(&self, $request sinty.StartupRequest) sinty.StartupPlan<newsState> {
+        if sinty.IsServiceRequest(request) return sinty.ServicePlan<newsState>("news-1")
+        if !sinty.IsOpenRequest(request) return sinty.SingleTaskPlan<newsState>("news-1", "window", .Shell, showFirstWindow)
+        const files = request.Files()
+        var plan = sinty.NewStartupPlan<newsState>(.Structured)
+        plan.Version = "news-1"
+        var shell = sinty.MainTask<newsState>("window", .Shell, showFirstWindow)
+        shell.Reaches(.ShellReady)
+        plan.Add($shell)
+        var opening = sinty.MainTask<newsState>("open-file", .Content, fn(&state newsState, context sinty.StartupContext) Result<void, sinty.StartupError> capture($files) {
+            discard context
+            state.app.OpenFiles(files)
+            .Ok
+        })
+        opening.DependsOn("window")
+        opening.Reaches(.ContentReady)
+        opening.Reaches(.Interactive)
+        plan.Add($opening)
+        plan
+    }
+
+    fn HandleRequest(&self, $request sinty.StartupRequest) void {
+        self.app.ShowWindow()
+        if sinty.IsOpenRequest(request) { self.app.OpenFiles(request.Files()) }
+    }
+
+    fn HasSearch(self) bool { true }
+
+    fn Search(&self, call sinty.SearchCall) void { AnswerSearch(self.app, call) }
+
+    fn SaveModel(&self) sinty.Variant { emptyModel() }
+
+    fn RestoreModel(&self, model sinty.Variant) Result<void, sinty.MigrationError> {
+        discard model
+        .Ok
+    }
+
+    fn WindowKind(&self, window sit.Window) String { "" if self.app.WindowAround(window).IsNull() else "news" }
+
+    fn SaveWindow(&self, window sit.Window) sinty.Variant {
+        const found = self.app.WindowAround(window)
+        if found.IsNull() return emptyModel()
+        appcore.SintyVariant(found.SaveMigration())
+    }
+
+    fn RebuildWindow(&self, kind String, data sinty.Variant) Option<sit.Window> { self.app.RebuildWindow(kind, data) }
+
+    fn Shutdown(&self) void { self.app.Shutdown() }
+}
+
+fn showFirstWindow(&state newsState, context sinty.StartupContext) Result<void, sinty.StartupError> {
+    state.app.ShowWindow()
+    context.SetWindow(state.app.Native().GetActiveWindow())
+    .Ok
+}
+
+/// Runs News to its end.
+fn Run(args [String]) i32 {
+    sinty.RunApp<newsState>("dev.sinty.news", "singularity-news", i18n.Tr("News"), true, args, fn(host sinty.AppHost) newsState { newsState { app = NewNewsApp(host) } })
+}
+
+@threadlocal
+var newsAppKeepIdsKept cells.List<String> = cells.TextsOf(["week", "month", "three-months", "forever"])
+
+fn NewsAppKeepIds() cells.List<String> { newsAppKeepIdsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var newsAppKeepDaysKept cells.List<i32> = cells.IntsOf([7, 30, 90, 0])
+
+fn NewsAppKeepDays() cells.List<i32> { newsAppKeepDaysKept.With(fn(value cells.List<i32>) cells.List<i32> { value.Clone() }) }
+
+fn NewsAppCss() String { "\n.news-list-pane {\n    border-right: 1px solid alpha(@borders, 0.6);\n}\n\n.news-list {\n    background: transparent;\n    padding: 0 6px 6px 6px;\n}\n\n.news-list > row {\n    border-radius: 12px;\n    padding: 10px 10px;\n    margin: 1px 0;\n}\n\n.news-list > row:selected {\n    background-color: @hover_btn_bg;\n    color: @hover_btn_fg;\n}\n\n.news-unread-dot {\n    border-radius: 99px;\n    background-color: @accent_bg_color;\n    min-width: 8px;\n    min-height: 8px;\n}\n\n.news-list > row:selected .news-unread-dot {\n    background-color: @hover_btn_fg;\n}\n\n.news-row-source {\n    font-size: 12px;\n    font-weight: 700;\n    opacity: 0.7;\n}\n\n.news-row-date {\n    font-size: 12px;\n    font-feature-settings: \"tnum\";\n    opacity: 0.6;\n}\n\n.news-row-title {\n    font-size: 15px;\n    font-weight: 500;\n}\n\n.news-row-unread .news-row-title {\n    font-weight: 800;\n}\n\n.news-row-muted {\n    opacity: 0.5;\n}\n\n.news-row-muted .news-row-title {\n    font-style: italic;\n}\n\n.news-row-read .news-row-title {\n    opacity: 0.75;\n}\n\n.news-row-excerpt {\n    font-size: 13px;\n    opacity: 0.65;\n}\n\n.news-thumb {\n    border-radius: 10px;\n    min-width: 72px;\n    min-height: 72px;\n}\n\n.news-star {\n    color: #e5a50a;\n}\n\n.news-count {\n    font-size: 12px;\n    font-feature-settings: \"tnum\";\n    opacity: 0.6;\n}\n\n.news-sidebar-nested {\n    margin-left: 14px;\n}\n\n.news-status {\n    font-size: 12px;\n    opacity: 0.75;\n    padding: 8px 12px;\n    border-top: 1px solid alpha(@borders, 0.5);\n}\n\n.news-article-scroll {\n    background-color: @view_bg_color;\n}\n\n.news-article-source {\n    font-size: 13px;\n    font-weight: 700;\n    color: @accent_color;\n}\n\n.news-article-title {\n    font-size: 28px;\n    font-weight: 800;\n    line-height: 1.15;\n}\n\n.news-article-body,\n.news-article-body text {\n    background: transparent;\n    font-size: 16px;\n    line-height: 1.5;\n}\n\n.news-article-image {\n    border-radius: 10px;\n    margin: 6px 0;\n}\n" }
+
+fn emptyModel() sinty.Variant {
+    var builder = sinty.NewVariantBuilder("a{sv}")
+    builder.End()
+}
