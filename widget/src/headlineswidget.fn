@@ -201,7 +201,7 @@ fn loadHeadlines(directory String, limit i32) col.Vec<headline> {
     }
     discard loaded
     const root = parser.GetRoot()
-    if root.IsNull() || !root.IsObject() return all
+    if !isKind(root, .Object) return all
     const object = root.GetObject()
     if !object.HasMember("feeds") return all
     const feeds = object.GetArrayMember("feeds")
@@ -209,7 +209,7 @@ fn loadHeadlines(directory String, limit i32) col.Vec<headline> {
     while index < feeds.GetLength() {
         const node = feeds.GetElement(index)
         index += 1
-        if !node.IsObject() continue
+        if !isKind(node, .Object) continue
         const feed = node.GetObject()
         const id = feed.GetStringMemberWithDefault("id", "")
         if id == "" continue
@@ -230,9 +230,13 @@ fn sourceOf(feed jsondoc.Object) String {
     if title != "" return title
     const url = feed.GetStringMemberWithDefault("url", "")
     const parts = gio.ParseUri(url) else { return url }
-    const host = parts.Host else { return url }
-    text.Copy(host)
+    match parts.Host {
+        Some(host): text.Copy(host)
+        None: url
+    }
 }
+
+fn isKind(node jsondoc.Node, kind jsondoc.NodeType) bool { node.GetNodeType() == kind }
 
 fn readFeed(directory String, id String, source String, &into col.Vec<headline>) void {
     const file = path.Join(path.Join(directory, "articles"), id + ".json")
@@ -244,13 +248,13 @@ fn readFeed(directory String, id String, source String, &into col.Vec<headline>)
     }
     discard loaded
     const root = parser.GetRoot()
-    if root.IsNull() || !root.IsArray() return
+    if !isKind(root, .Array) return
     const items = root.GetArray()
     var index u32 = 0
     while index < items.GetLength() {
         const node = items.GetElement(index)
         index += 1
-        if !node.IsObject() continue
+        if !isKind(node, .Object) continue
         const article = node.GetObject()
         const guid = article.GetStringMemberWithDefault("guid", "")
         const title = gio.StrStrip(article.GetStringMemberWithDefault("title", ""))
@@ -327,7 +331,8 @@ fn relative(stamp i64) String {
     if stamp <= 0 return ""
     const age = gio.GetRealTime() / 1000000 - stamp
     if age < 3600 {
-        const minutes = 1 if age < 120 else i32.From(age / 60) else { 1 }
+        const whole = i32.From(age / 60) else { 1 }
+        const minutes = 1 if whole < 1 else whole
         return gio.StrdupPrintf(i18n.TrNIn(domain(), "%d minute ago", "%d minutes ago", minutes), [gio.PrintfD(i64.From(minutes))])
     }
     if age < 86400 {
@@ -335,7 +340,8 @@ fn relative(stamp i64) String {
         return gio.StrdupPrintf(i18n.TrNIn(domain(), "%d hour ago", "%d hours ago", hours), [gio.PrintfD(i64.From(hours))])
     }
     const day = gio.NewDateTimeFromUnixLocal(stamp) else { return "" }
-    day.Format("%x")
+    const written = day.Format("%x") else { return "" }
+    written
 }
 
 fn warnWidget(message String) void { gio.Warning(domain(), "news widget: " + message) }
