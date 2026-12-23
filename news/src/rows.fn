@@ -129,8 +129,8 @@ struct ArticleRow implements cells.Handle<ArticleRow> {
         const muted = self.Article().Muted() != ""
         if muted {
             self.base().AddCssClass("news-row-muted")
-            self.Title().SetLabel(i18n.Tr("Muted Article"))
-            self.Excerpt().SetLabel(i18n.Fill1(i18n.Tr("It mentions %s. Select it to read it."), self.Article().Muted()))
+            self.Title().SetLabel(Tr("Muted Article"))
+            self.Excerpt().SetLabel(i18n.Fill1(Tr("It mentions %s. Select it to read it."), self.Article().Muted()))
             self.Excerpt().SetVisible(true)
             self.ThumbFrame().SetOpacity(0.0)
         } else {
@@ -149,12 +149,12 @@ struct ArticleRow implements cells.Handle<ArticleRow> {
             self.base().AddCssClass("news-row-read")
             self.base().RemoveCssClass("news-row-unread")
         }
-        var parts = cells.TextsOf([i18n.Tr("Muted Article") if muted else self.Article().Title()])
+        var parts = cells.TextsOf([Tr("Muted Article") if muted else self.Article().Title()])
         if self.Article().Unread() {
-            parts.Add(i18n.Tr("Unread"))
+            parts.Add(Tr("Unread"))
         }
         if self.Article().Starred() {
-            parts.Add(i18n.Tr("Starred"))
+            parts.Add(Tr("Starred"))
         }
         self.base().UpdateProperty(.Label, sit.AccessibleString(cells.Join(", ", parts)))
     }
@@ -250,10 +250,10 @@ fn ArticleRowFormatDate(stamp i64) String {
     if diff < 0 return dt.Format("%H:%M")
     if diff < 3600000000 {
         const m = values.IntOfI64(diff / 60000000)
-        return i18n.Tr("Now") if m <= 1 else i18n.Fill1(i18n.TrN("%d min", "%d min", m), format.I32(m))
+        return Tr("Now") if m <= 1 else i18n.Fill1(TrN("%d min", "%d min", m), format.I32(m))
     }
     if dt.GetYear() == now.GetYear() && dt.GetDayOfYear() == now.GetDayOfYear() return dt.Format("%H:%M")
-    if diff < i64.From(2) * 86400000000 && now.AddDays(-1).GetDayOfYear() == dt.GetDayOfYear() return i18n.Tr("Yesterday")
+    if diff < i64.From(2) * 86400000000 && now.AddDays(-1).GetDayOfYear() == dt.GetDayOfYear() return Tr("Yesterday")
     if diff < i64.From(7) * 86400000000 return dt.Format("%a")
     if dt.GetYear() == now.GetYear() return cells.Strip(dt.Format("%e %b"))
     return cells.Strip(dt.Format("%e %b %Y"))

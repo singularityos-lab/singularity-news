@@ -86,9 +86,9 @@ struct AddFeedDialog {
     }
 
     fn hintFor(self, typed String, url String) String {
-        if cells.Strip(typed) == "" return i18n.Tr("For example example.com or https://example.com/feed.xml")
-        if url == "" return i18n.Tr("Not a web address.")
-        if !self.store().FeedByUrl(url).IsNull() return i18n.Tr("Already following this feed.")
+        if cells.Strip(typed) == "" return Tr("For example example.com or https://example.com/feed.xml")
+        if url == "" return Tr("Not a web address.")
+        if !self.store().FeedByUrl(url).IsNull() return Tr("Already following this feed.")
         ""
     }
 
@@ -106,7 +106,7 @@ struct AddFeedDialog {
 
     fn folderName(self) String {
         const chosen = self.parts.folder.CurrentValue()
-        "" if chosen == i18n.Tr("No Folder") else chosen
+        "" if chosen == Tr("No Folder") else chosen
     }
 
     fn chosenAddress(self) String {
@@ -125,7 +125,7 @@ struct AddFeedDialog {
         const url = self.chosenAddress()
         if url == "" return
         if !self.store().FeedByUrl(url).IsNull() {
-            self.showError(i18n.Tr("Already following this feed."))
+            self.showError(Tr("Already following this feed."))
             return
         }
         const cancel = streams.NewCancellable()
@@ -135,7 +135,7 @@ struct AddFeedDialog {
         })
         self.parts.dialog.SetPrimarySensitive(false)
         self.parts.address.AsWidget().SetSensitive(false)
-        self.showHint(i18n.Tr("Looking for the feed…"), true)
+        self.showHint(Tr("Looking for the feed…"), true)
         const owner = self.Clone()
         fibers.Start(fn() void capture($owner, $url, $cancel) { owner.look(url, cancel) })
     }
@@ -159,7 +159,7 @@ struct AddFeedDialog {
         }
         const store = self.store()
         if !store.FeedByUrl(found.Url()).IsNull() {
-            self.showError(i18n.Tr("Already following this feed."))
+            self.showError(Tr("Already following this feed."))
             self.parts.dialog.SetPrimarySensitive(true)
             return
         }
@@ -176,7 +176,7 @@ struct AddFeedDialog {
         }
         var labels = texts.NewList()
         for l in links.Items() { labels.Append(labelFor(l)) }
-        const row = sinty.NewSelectionRow(i18n.Tr("Feed"), labels, labels.At(0))
+        const row = sinty.NewSelectionRow(Tr("Feed"), labels, labels.At(0))
         row.OnSelected(fn(value String) void capture(row) { row.SetCurrentValue(value) })
         row.Expander.SetExpanded(true)
         self.cell.Edit(fn(&data addFeedData) void capture(row, links) {
@@ -184,7 +184,7 @@ struct AddFeedDialog {
             data.choices = links.Clone()
         })
         self.parts.group.AddRow(row.Row())
-        self.showHint(i18n.Tr("Several feeds on this website."), false)
+        self.showHint(Tr("Several feeds on this website."), false)
         self.parts.dialog.SetPrimarySensitive(true)
     }
 }
@@ -200,15 +200,15 @@ fn reserveHint(hint sit.Label) void {
 }
 
 fn NewAddFeedDialog(app sit.Application, store Store, fetcher Fetcher, initial String) AddFeedDialog {
-    const dialog = sinty.NewApplicationConfirmDialog(app, i18n.Tr("Add Feed"), "", i18n.Tr("A feed address or a website with a feed."), i18n.Tr("Add"), .Suggested)
+    const dialog = sinty.NewApplicationConfirmDialog(app, Tr("Add Feed"), "", Tr("A feed address or a website with a feed."), Tr("Add"), .Suggested)
     dialog.SetClosesOnPrimary(false)
     const group = sinty.NewPreferencesGroup("")
-    const address = sinty.NewEntryRow(i18n.Tr("Address"), initial)
+    const address = sinty.NewEntryRow(Tr("Address"), initial)
     group.AddRow(address.Row)
     var names = texts.NewList()
-    names.Append(i18n.Tr("No Folder"))
+    names.Append(Tr("No Folder"))
     for f in store.Folders().Items() { names.Append(strings.Copy(f)) }
-    const folder = sinty.NewSelectionRow(i18n.Tr("Folder"), names, names.At(0))
+    const folder = sinty.NewSelectionRow(Tr("Folder"), names, names.At(0))
     folder.OnSelected(fn(value String) void capture(folder) { folder.SetCurrentValue(value) })
     group.AddRow(folder.Row())
     dialog.CustomArea().Append(group.Root)
@@ -291,7 +291,7 @@ struct MutedWordsDialog {
         const kind = self.currentKind()
         self.parts.hint.RemoveCssClass("error")
         if text == "" {
-            self.refuse(i18n.Tr("For example (spoiler|leak)s?") if kind == MuteKind.Regex else i18n.Tr("Matching ignores upper and lower case."), false)
+            self.refuse(Tr("For example (spoiler|leak)s?") if kind == MuteKind.Regex else Tr("Matching ignores upper and lower case."), false)
             return
         }
         if kind == MuteKind.Regex {
@@ -304,10 +304,10 @@ struct MutedWordsDialog {
             }
         }
         if self.currentList().Contains(NewMuteRule(text, kind)) {
-            self.refuse(i18n.Tr("This is already muted."), false)
+            self.refuse(Tr("This is already muted."), false)
             return
         }
-        self.parts.hint.SetLabel(i18n.Fill1(i18n.Tr("Only whole words match, so %s does not match longer words."), text) if kind == MuteKind.Word else "")
+        self.parts.hint.SetLabel(i18n.Fill1(Tr("Only whole words match, so %s does not match longer words."), text) if kind == MuteKind.Word else "")
         self.parts.add.SetSensitive(true)
     }
 
@@ -335,16 +335,16 @@ struct MutedWordsDialog {
             self.parts.list.Remove(child)
         }
         const list = self.currentList()
-        const group = sinty.NewPreferencesGroup(i18n.Tr("Muted"))
-        if list.IsEmpty() { group.AddRow(sinty.NewActionRow(i18n.Tr("Nothing Is Muted"), i18n.Tr("No words.")).Row) }
+        const group = sinty.NewPreferencesGroup(Tr("Muted"))
+        if list.IsEmpty() { group.AddRow(sinty.NewActionRow(Tr("Nothing Is Muted"), Tr("No words.")).Row) }
         for r in list.Rules().Items() {
             const row = sinty.NewActionRow(r.Pattern(), r.Describe())
             const remove = sit.NewButtonFromIconName("user-trash-symbolic")
             remove.AddCssClass("flat")
             remove.AddCssClass("circular")
             remove.SetValign(.Center)
-            remove.SetTooltipText(i18n.Tr("Unmute"))
-            remove.UpdateProperty(.Label, sit.AccessibleString(i18n.Fill1(i18n.Tr("Unmute %s"), r.Pattern())))
+            remove.SetTooltipText(Tr("Unmute"))
+            remove.UpdateProperty(.Label, sit.AccessibleString(i18n.Fill1(Tr("Unmute %s"), r.Pattern())))
             const owner = self.Clone()
             const rule = r.Clone()
             discard remove.OnClicked(fn() void capture($owner, $rule) { owner.unmute(rule) })
@@ -357,26 +357,26 @@ struct MutedWordsDialog {
 }
 
 fn NewMutedWordsDialog(app sit.Application, settings appcore.Settings) MutedWordsDialog {
-    const dialog = sinty.NewApplicationDialog(.Some(app), i18n.Tr("Muted Words"), 480, false)
+    const dialog = sinty.NewApplicationDialog(.Some(app), Tr("Muted Words"), 480, false)
     dialog.Window.SetDefaultSize(480, 600)
     const box = sit.NewBox(.Vertical, 18)
     box.SetMarginTop(18)
     box.SetMarginBottom(24)
     box.SetMarginStart(24)
     box.SetMarginEnd(24)
-    const intro = sit.NewLabel(i18n.Tr("Articles that mention these words are hidden or dimmed, as chosen in Settings."))
+    const intro = sit.NewLabel(Tr("Articles that mention these words are hidden or dimmed, as chosen in Settings."))
     intro.SetWrap(true)
     intro.SetXalign(0.0)
     intro.AddCssClass("dim-label")
     box.Append(intro)
-    const adding = sinty.NewPreferencesGroup(i18n.Tr("Add a Word or Phrase"))
-    const entry = sinty.NewEntryRow(i18n.Tr("Word, Phrase or Pattern"), "")
+    const adding = sinty.NewPreferencesGroup(Tr("Add a Word or Phrase"))
+    const entry = sinty.NewEntryRow(Tr("Word, Phrase or Pattern"), "")
     adding.AddRow(entry.Row)
     box.Append(adding.Root)
     const kind = sinty.NewSegmentedControl()
-    kind.AddOption("text", i18n.Tr("Contains"))
-    kind.AddOption("word", i18n.Tr("Whole Word"))
-    kind.AddOption("regex", i18n.Tr("Regular Expression"))
+    kind.AddOption("text", Tr("Contains"))
+    kind.AddOption("word", Tr("Whole Word"))
+    kind.AddOption("regex", Tr("Regular Expression"))
     kind.SetActive("text")
     box.Append(kind.Root)
     const line = sit.NewBox(.Horizontal, 12)
@@ -387,7 +387,7 @@ fn NewMutedWordsDialog(app sit.Application, settings appcore.Settings) MutedWord
     hint.AddCssClass("caption")
     hint.AddCssClass("dim-label")
     line.Append(hint)
-    const add = sit.NewButtonWithLabel(i18n.Tr("Mute"))
+    const add = sit.NewButtonWithLabel(Tr("Mute"))
     add.AddCssClass("pill")
     add.AddCssClass("suggested-action")
     add.SetValign(.Center)
@@ -457,7 +457,7 @@ fn AskName(app sit.Application, parent sit.Window, title String, label String, i
 
 /// Tells that something went wrong.
 fn ShowError(app sit.Application, parent sit.Window, title String, message String) void {
-    const dlg = sinty.NewApplicationConfirmDialog(app, title, "dialog-error", message, i18n.Tr("OK"), .Suggested)
+    const dlg = sinty.NewApplicationConfirmDialog(app, title, "dialog-error", message, Tr("OK"), .Suggested)
     dlg.SetHasCancel(false)
     dlg.Dialog.Window.SetTransientFor(parent)
     dlg.Present()

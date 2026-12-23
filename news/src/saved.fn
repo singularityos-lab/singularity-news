@@ -269,11 +269,11 @@ struct SavedStore implements cells.Handle<SavedStore> {
         s.SetExcerpt(Excerpt(html, 220))
         var size = i64.From(cells.Length(html))
         if size > self.LimitBytes() {
-            return .Err(values.NewFault("Singularity.Apps.News.SavedError.TOO_LARGE", i18n.Tr("This article exceeds the space for saved articles.")))
+            return .Err(values.NewFault("Singularity.Apps.News.SavedError.TOO_LARGE", Tr("This article exceeds the space for saved articles.")))
         }
         const folder = self.ItemDir(s.IdValue())
         if values.MakeDirectories(folder) != 0 {
-            return .Err(values.NewFault("Singularity.Apps.News.SavedError.WRITE", i18n.Fill1(i18n.Tr("Could not create %s."), folder)))
+            return .Err(values.NewFault("Singularity.Apps.News.SavedError.WRITE", i18n.Fill1(Tr("Could not create %s."), folder)))
         }
         var failure Option<values.Fault> = .None
         while true {

@@ -2,7 +2,6 @@ package news
 
 import sinty
 import sinty.cells
-import sinty.i18n
 import sinty.platform
 import sinty.values
 import sit.gio as gio
@@ -54,13 +53,13 @@ fn replyMetas(app NewsApp, call sinty.SearchCall) void {
         index += 1
         const a = storedArticle(app, id)
         if a.IsNull() continue
-        const meta = sinty.SearchMeta { Id = id Name = a.Title() if a.Title() != "" else i18n.Tr("Untitled Article") Description = describeArticle(app, a) Icon = "" Score = 0.0 }
+        const meta = sinty.SearchMeta { Id = id Name = a.Title() if a.Title() != "" else Tr("Untitled Article") Description = describeArticle(app, a) Icon = "" Score = 0.0 }
         if a.Link() == "" {
             metas.Add(meta)
             continue
         }
         var buttons = sinty.NewSearchActions()
-        buttons.Add("browser", i18n.Tr("Open in Browser"), "web-browser-symbolic")
+        buttons.Add("browser", Tr("Open in Browser"), "web-browser-symbolic")
         metas.AddWithActions(meta, &buttons)
     }
     sinty.ReplySearchMetas(call, &metas)

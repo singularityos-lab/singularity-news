@@ -1,7 +1,6 @@
 package news
 
 import sinty.cells
-import sinty.i18n
 import sinty.platform
 import sinty.values
 import std.text as strings
@@ -121,13 +120,13 @@ struct MuteRule implements cells.Handle<MuteRule> {
         const subject = self.Kind()
         match subject {
             Word: {
-                return i18n.Tr("Whole word")
+                return Tr("Whole word")
             }
             Regex: {
-                return i18n.Tr("Regular expression")
+                return Tr("Regular expression")
             }
             _: {
-                return i18n.Tr("Contains")
+                return Tr("Contains")
             }
         }
     }

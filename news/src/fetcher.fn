@@ -174,7 +174,7 @@ struct Fetcher implements cells.Handle<Fetcher> {
         }
         match failure {
             Some(e): {
-                return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Tr("Invalid address.")))
+                return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", Tr("Invalid address.")))
             }
             None: {}
         }
@@ -203,7 +203,7 @@ struct Fetcher implements cells.Handle<Fetcher> {
                     return .Err(e.Clone())
                 } else {
                     const e = raised.Clone()
-                    return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Fill1(i18n.Tr("Could not connect: %s"), e.Message)))
+                    return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Fill1(Tr("Could not connect: %s"), e.Message)))
                 }
             }
             None: {}
@@ -221,7 +221,7 @@ struct Fetcher implements cells.Handle<Fetcher> {
             return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", FetcherHttpMessage(status)))
         }
         if i64.From(bytes.Size()) > FetcherMaxBytes() {
-            return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", i18n.Tr("The feed is too large.")))
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", Tr("The feed is too large.")))
         }
         const rh = msg.GetResponseHeaders()
         r.SetEtag(cells.Or(rh.GetOne("ETag"), ""))
@@ -244,7 +244,7 @@ struct Fetcher implements cells.Handle<Fetcher> {
         }
         match failure {
             Some(e): {
-                return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Tr("Invalid address.")))
+                return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", Tr("Invalid address.")))
             }
             None: {}
         }
@@ -266,7 +266,7 @@ struct Fetcher implements cells.Handle<Fetcher> {
                     return .Err(e.Clone())
                 } else {
                     const e = raised.Clone()
-                    return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Fill1(i18n.Tr("Could not connect: %s"), e.Message)))
+                    return .Err(values.NewFault("Singularity.Apps.News.FeedError.NETWORK", i18n.Fill1(Tr("Could not connect: %s"), e.Message)))
                 }
             }
             None: {}
@@ -276,7 +276,7 @@ struct Fetcher implements cells.Handle<Fetcher> {
             return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", FetcherHttpMessage(status)))
         }
         if i64.From(bytes.Size()) > FetcherMaxBytes() {
-            return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", i18n.Tr("The page is too large.")))
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.HTTP", Tr("The page is too large.")))
         }
         return .Ok(Decode(bytes, cells.Or(msg.GetResponseHeaders().GetOne("Content-Type"), "")))
     }
@@ -351,7 +351,7 @@ struct Fetcher implements cells.Handle<Fetcher> {
                 None: {}
             }
         }
-        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("No feed at this address.")))
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("No feed at this address.")))
     }
 }
 
@@ -382,20 +382,20 @@ fn FetcherMaxBytes() i64 { i64.From(16 * 1024 * 1024) }
 
 fn FetcherHttpMessage(status u32) String {
     if status == 401 || status == 403 {
-        return i18n.Fill1(i18n.Tr("Access refused (error %u)."), format.U32(status))
+        return i18n.Fill1(Tr("Access refused (error %u)."), format.U32(status))
     }
-    if status == 404 return i18n.Tr("Feed not found (error 404).")
-    if status == 410 return i18n.Tr("Feed deleted (error 410).")
-    if status == 429 return i18n.Tr("Rate-limited by the server. Try again later.")
-    if status >= 500 return i18n.Fill1(i18n.Tr("Server error %u."), format.U32(status))
-    return i18n.Fill1(i18n.Tr("Server error %u."), format.U32(status))
+    if status == 404 return Tr("Feed not found (error 404).")
+    if status == 410 return Tr("Feed deleted (error 410).")
+    if status == 429 return Tr("Rate-limited by the server. Try again later.")
+    if status >= 500 return i18n.Fill1(Tr("Server error %u."), format.U32(status))
+    return i18n.Fill1(Tr("Server error %u."), format.U32(status))
 }
 
 fn FetcherReadLimited(session appcore.HttpSession, msg appcore.HttpMessage, max i64, cancel streams.Cancellable) Result<values.Octets, values.Fault> {
     session.SendLimited(msg, values.IntOfI64(max), cancel)
 }
 
-fn FetcherBytesToString(bytes values.Octets) String { bytes.Text() }
+fn FetcherBytesToString(bytes values.Octets) String { values.ValidText(values.RawText(bytes, 0, bytes.Size())) }
 
 struct refresherData {
     store Store

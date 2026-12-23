@@ -1,7 +1,6 @@
 package news
 
 import sinty.cells
-import sinty.i18n
 import sinty.numeric
 import sinty.values
 import sinty.xmldoc
@@ -516,7 +515,7 @@ fn HtmlTextWalk(b Builder, n xmldoc.Node, style i32, href String) void {
             }
             if media != "" && SafeUrl(media) && !strings.StartsWith(values.Down(media), "mailto:") {
                 b.Flush()
-                b.Append(i18n.Tr("Play audio") if name == "audio" else (i18n.Tr("Play video") if name == "video" else i18n.Tr("Open embedded content")), 0, media)
+                b.Append(Tr("Play audio") if name == "audio" else (Tr("Play video") if name == "video" else Tr("Open embedded content")), 0, media)
                 b.Flush()
             }
             c = c.Next()

@@ -2,7 +2,6 @@ package news
 
 import sinty.appcore
 import sinty.cells
-import sinty.i18n
 import sinty.jsondoc
 import sinty.numeric
 import sinty.platform
@@ -291,11 +290,11 @@ fn FeedParserParse(data String, baseUrl String) Result<ParsedFeed, values.Fault>
     }
     const doc = xmldoc.Parse(text, (((xmldoc.Recover() | xmldoc.NoNet()) | xmldoc.NoError()) | xmldoc.NoWarning()) | xmldoc.NoCData())
     if doc.IsNull() {
-        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("Not a feed address.")))
     }
     const root = doc.Root()
     if root.IsNull() {
-        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("Not a feed address.")))
     }
     const name = values.Down(root.Name())
     var feed = NoParsedFeed()
@@ -311,7 +310,7 @@ fn FeedParserParse(data String, baseUrl String) Result<ParsedFeed, values.Fault>
                 const got = ParseAtom(root, baseUrl) else fault { return .Err(fault) }
                 feed = got.Clone()
             } else {
-                return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+                return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("Not a feed address.")))
             }
         }
     }
@@ -434,7 +433,7 @@ fn Finish(a Article, baseUrl String) void {
     }
     if a.Title() == "" {
         const ex = Excerpt(a.Content(), 80)
-        a.SetTitle(strings.Copy(ex) if ex != "" else i18n.Tr("Untitled"))
+        a.SetTitle(strings.Copy(ex) if ex != "" else Tr("Untitled"))
     }
     if a.Thumbnail() == "" {
         a.SetThumbnail(FirstImage(a.Content(), a.Link() if a.Link() != "" else strings.Copy(baseUrl)))
@@ -444,7 +443,7 @@ fn Finish(a Article, baseUrl String) void {
 fn ParseRss2(root xmldoc.Node, baseUrl String) Result<ParsedFeed, values.Fault> {
     const channel = Child(root, "channel", .None)
     if channel.IsNull() {
-        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The feed has no channel.")))
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("The feed has no channel.")))
     }
     const feed = NewParsedFeed()
     feed.SetKind("rss")
@@ -514,7 +513,7 @@ fn ParseRss1(root xmldoc.Node, baseUrl String) Result<ParsedFeed, values.Fault> 
         channel = Child(root, "channel", .None)
     }
     if channel.IsNull() {
-        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The feed has no channel.")))
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("The feed has no channel.")))
     }
     const ns = NsOf(channel)
     feed.SetTitle(CleanTitle(TextOf(channel, "title", .Some(strings.Copy(ns)))))
@@ -660,17 +659,17 @@ fn ParseJson(text String, baseUrl String) Result<ParsedFeed, values.Fault> {
     }
     match failure {
         Some(e): {
-            return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The feed is not valid JSON.")))
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("The feed is not valid JSON.")))
         }
         None: {}
     }
     const root = parser.GetRoot()
     if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object {
-        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("Not a feed address.")))
     }
     const o = root.GetObject()
     if !strings.Contains(Jstr(o, "version"), "jsonfeed.org") {
-        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("Not a feed address.")))
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("Not a feed address.")))
     }
     const feed = NewParsedFeed()
     feed.SetKind("json")

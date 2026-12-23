@@ -3,7 +3,6 @@ package news
 import sinty
 import sinty.cells
 import sinty.fibers
-import sinty.i18n
 import sinty.numeric
 import sinty.platform
 import sinty.streams
@@ -133,7 +132,7 @@ struct FullText implements cells.Handle<FullText> {
             fibers.Pause()
             hit = self.Cached(link)
             if !hit.IsNone() return .Ok(cells.OrEmpty(hit))
-            return .Err(values.NewFault("Singularity.Apps.News.FeedError.EMPTY", i18n.Tr("Full article not found on the page.")))
+            return .Err(values.NewFault("Singularity.Apps.News.FeedError.EMPTY", Tr("Full article not found on the page.")))
         }
         self.Waiting().Set(strings.Copy(link), waitingWork())
         var left Option<values.Fault> = .None
@@ -148,7 +147,7 @@ struct FullText implements cells.Handle<FullText> {
                 const html = Article(page, title)
                 if html == "" {
                     discard self.Failed().Add(strings.Copy(link))
-                    failure = .Some(values.NewFault("Singularity.Apps.News.FeedError.EMPTY", i18n.Tr("Full article not found on the page.")))
+                    failure = .Some(values.NewFault("Singularity.Apps.News.FeedError.EMPTY", Tr("Full article not found on the page.")))
                     break
                 }
                 self.Store(link, html)
@@ -796,19 +795,13 @@ fn CharsetOf(contentType String, head String) String {
 }
 
 fn Decode(bytes values.Octets, contentType String) String {
-    const text = bytes.Text()
-    const head = cells.Substring(text, 0, 4096) if cells.Length(text) > 4096 else strings.Copy(text)
+    const text = values.RawText(bytes, 0, bytes.Size())
+    const head = values.ValidText(cells.Substring(text, 0, 4096)) if cells.Length(text) > 4096 else values.ValidText(text)
     var charset = CharsetOf(contentType, head)
     if charset == "" || charset == "utf-8" || charset == "utf8" {
-        if isUtf8(bytes) return text
+        if values.IsUtf8(text) return text
         charset = "windows-1252"
     }
-    const converted = platform.Convert(bytes, "UTF-8", charset) else { return text }
+    const converted = platform.Convert(bytes, "UTF-8", charset) else { return values.ValidText(text) }
     converted.Text()
-}
-
-fn isUtf8(bytes values.Octets) bool {
-    const valid = platform.Convert(bytes, "UTF-8", "UTF-8") else { return false }
-    discard valid
-    true
 }

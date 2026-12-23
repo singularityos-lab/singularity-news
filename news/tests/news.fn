@@ -1,0 +1,583 @@
+package news
+
+import sinty.cells as cells
+import sinty.platform as platform
+import sinty.values as values
+import std.strings
+import std.text
+
+fn fixtureBytes(name String) values.Octets {
+    const data = values.ReadFile("tests/fixtures/" + name) else { return values.NoOctets() }
+    data
+}
+
+fn fixture(name String) String { fixtureBytes(name).Text() }
+
+fn parsedText(data String, url String) ParsedFeed {
+    const parsed = FeedParserParse(data, url) else { return NoParsedFeed() }
+    parsed
+}
+
+fn parsedFixture(name String, url String) ParsedFeed { parsedText(fixture(name), url) }
+
+fn parsedOpml(data String) cells.List<OpmlEntry> {
+    const parsed = OpmlParse(data) else { return cells.Handles<OpmlEntry>() }
+    parsed
+}
+
+fn moment(year i32, month i32, day i32, hour i32, minute i32, second f64) i64 {
+    platform.DateTimeUtc(year, month, day, hour, minute, second).ToUnix()
+}
+
+fn holds(content String, part String) bool { text.Contains(content, part) }
+
+fn repeated(part String, count i32) String {
+    var whole = ""
+    var index = 0
+    while index < count {
+        whole = whole + part
+        index += 1
+    }
+    whole
+}
+
+fn scratchFolder(name String) String {
+    const path = values.JoinPath([values.TemporaryDirectory(), name + "-" + values.NewUuid()])
+    discard values.MakeDirectories(path)
+    path
+}
+
+test "rss 2 feeds" {
+    const f = parsedFixture("rss2.xml", "https://blog.example.com/feed.xml")
+    expect(f.Kind() == "rss")
+    expect(f.Title() == "Example & Co. Blog")
+    expect(f.SiteUrl() == "https://blog.example.com/")
+    expect(f.Items().Size() == 4)
+    const a = f.Items().At(0)
+    expect(a.Title() == "Release 2.0 is out")
+    expect(a.Guid() == "tag:example.com,2024:release-2")
+    expect(a.Link() == "https://blog.example.com/2024/release-2")
+    expect(a.Author() == "Ada Lovelace")
+    expect(a.Published() == moment(2024, 3, 5, 13, 30, 0.0))
+    expect(holds(a.Content(), "<b>2.0</b>"))
+    expect(a.Thumbnail() == "https://blog.example.com/img/hero.png")
+    const b = f.Items().At(1)
+    expect(b.Link() == "https://blog.example.com/posts/photo")
+    expect(b.Published() == moment(2024, 3, 4, 8, 0, 0.0))
+    expect(b.Thumbnail() == "https://cdn.example.com/thumb.jpg")
+    expect(b.Excerpt() == "A lovely view")
+    const c = f.Items().At(2)
+    expect(c.Title() == "Untitled note without link or guid")
+    expect(text.ByteLen(c.Guid()) == 40)
+    expect(c.Published() == moment(2024, 3, 3, 15, 0, 0.0))
+    expect(f.Items().At(3).Thumbnail() == "https://cdn.example.com/cover.jpg")
+    expect(f.Items().At(3).Published() == 0)
+}
+
+test "rss 1 feeds" {
+    const f = parsedFixture("rss1.rdf", "https://news.example.org/index.rdf")
+    expect(f.Kind() == "rdf")
+    expect(f.Title() == "RDF Site Summary")
+    expect(f.SiteUrl() == "https://news.example.org/")
+    expect(f.Items().Size() == 2)
+    const a = f.Items().At(0)
+    expect(a.Title() == "Café opens")
+    expect(a.Guid() == "https://news.example.org/a")
+    expect(a.Author() == "José")
+    expect(a.Published() == moment(2024, 2, 10, 8, 15, 0.0))
+    expect(a.Excerpt() == "A new café in town.")
+    const b = f.Items().At(1)
+    expect(b.Content() == "<p>Full <em>body</em></p>")
+    expect(b.Published() == moment(2024, 2, 9, 0, 0, 0.0))
+}
+
+test "atom feeds" {
+    const f = parsedFixture("atom.xml", "https://atom.example.net/blog/atom.xml")
+    expect(f.Kind() == "atom")
+    expect(f.Title() == "Atom Weblog")
+    expect(f.Description() == "Things we write")
+    expect(f.SiteUrl() == "https://atom.example.net/blog/")
+    expect(f.Items().Size() == 3)
+    const a = f.Items().At(0)
+    expect(a.Title() == "First entry")
+    expect(a.Link() == "https://atom.example.net/blog/2024/first")
+    expect(a.Guid() == "urn:uuid:1225c695-cfb8-4ebb-aaaa-80da344efa6a")
+    expect(a.Published() == moment(2024, 1, 19, 15, 0, 0.0))
+    expect(a.Author() == "Grace Hopper")
+    expect(holds(a.Content(), "<p>") && holds(a.Content(), "world</a>"))
+    expect(!holds(a.Content(), "Summary text"))
+    const b = f.Items().At(1)
+    expect(b.Title() == "Plain & simple")
+    expect(b.Author() == "Feed Author")
+    expect(b.Published() == moment(2024, 1, 18, 8, 30, 0.0))
+    expect(b.Content() == "<p>Line one</p><p>Line two &lt;not a tag&gt;</p>")
+    expect(b.Thumbnail() == "https://atom.example.net/pic.jpg")
+    const c = f.Items().At(2)
+    expect(c.Title() == "Escaped HTML")
+    expect(c.Thumbnail() == "https://atom.example.net/t.png")
+}
+
+test "json feeds" {
+    const f = parsedFixture("feed.json", "https://json.example.com/feed.json")
+    expect(f.Kind() == "json")
+    expect(f.Title() == "JSON Journal")
+    expect(f.SiteUrl() == "https://json.example.com/")
+    expect(f.Items().Size() == 2)
+    const a = f.Items().At(0)
+    expect(a.Guid() == "2" && a.Title() == "HTML item")
+    expect(a.Author() == "Alan Turing, Kurt Gödel")
+    expect(a.Thumbnail() == "https://json.example.com/images/2.png")
+    expect(a.Published() == moment(2024, 4, 1, 9, 0, 0.0))
+    const b = f.Items().At(1)
+    expect(b.Guid() == "1")
+    expect(b.Author() == "Feed Writer")
+    expect(b.Content() == "<p>Plain text body<br>with a &lt;tag&gt;</p>")
+    expect(b.Title() == "Plain text body with a <tag>")
+    expect(b.Published() == moment(2024, 3, 31, 9, 0, 0.0))
+}
+
+test "other documents are not feeds" {
+    expect(parsedText("<html><body>hi</body></html>", "https://x.test/").IsNull())
+    expect(parsedText("{\"version\": \"1\"}", "https://x.test/").IsNull())
+    expect(LooksLikeFeed(fixture("rss2.xml")))
+    expect(LooksLikeFeed(fixture("atom.xml")))
+    expect(LooksLikeFeed(fixture("feed.json")))
+    expect(!LooksLikeFeed(fixture("page.html")))
+}
+
+test "dates" {
+    const day = moment(2002, 10, 2, 13, 0, 0.0)
+    expect(DatesParse("Wed, 02 Oct 2002 13:00:00 GMT") == day)
+    expect(DatesParse("Wed, 02 Oct 2002 15:00:00 +0200") == day)
+    expect(DatesParse("02 Oct 2002 08:00 EST") == day)
+    expect(DatesParse("2002-10-02T13:00:00Z") == day)
+    expect(DatesParse("2002-10-02T10:00:00-03:00") == day)
+    expect(DatesParse("2002-10-02") == moment(2002, 10, 2, 0, 0, 0.0))
+    expect(DatesParse("") == 0)
+    expect(DatesParse("not a date") == 0)
+    expect(DatesParse("Wed, 32 Oct 2002 13:00:00 GMT") == 0)
+}
+
+test "discovery" {
+    const links = FindFeeds(fixture("page.html"), "https://www.example.com/site/index.html")
+    expect(links.Size() == 4)
+    expect(links.At(0).Url() == "https://www.example.com/site/feed.xml")
+    expect(links.At(0).Title() == "Posts" && links.At(0).Type() == "application/rss+xml")
+    expect(links.At(1).Url() == "https://www.example.com/comments/atom")
+    expect(links.At(2).Url() == "https://www.example.com/feed.json" && links.At(2).Type() == "application/feed+json")
+    expect(links.At(3).Url() == "https://www.example.com/site/body.atom")
+    expect(FindFeeds("<html><head><title>x</title></head></html>", "https://a.test/").Size() == 0)
+    expect(FindFeeds("", "https://a.test/").Size() == 0)
+    const g = Guesses("https://a.test/blog/post")
+    expect(g.At(0) == "https://a.test/feed" && g.Last() == "https://a.test/feed.json")
+    expect(NormalizeAddress("example.com/feed") == "https://example.com/feed")
+    expect(NormalizeAddress("feed://example.com/rss") == "https://example.com/rss")
+    expect(NormalizeAddress("feed:https://example.com/rss") == "https://example.com/rss")
+    expect(NormalizeAddress("http://example.com") == "http://example.com/")
+    expect(NormalizeAddress("lwn.net") == "https://lwn.net/")
+    expect(NormalizeAddress("lwn.net?x=1") == "https://lwn.net/?x=1")
+    expect(NormalizeAddress("https://lwn.net:8443") == "https://lwn.net:8443/")
+    expect(NormalizeAddress("ftp://example.com") == "")
+    expect(NormalizeAddress("   ") == "")
+}
+
+test "opml" {
+    const list = parsedOpml(fixture("subscriptions.opml"))
+    expect(list.Size() == 3)
+    expect(list.At(0).Title() == "Loose Feed" && list.At(0).Folder() == "" && list.At(0).HtmlUrl() == "https://loose.example/")
+    expect(list.At(1).Title() == "Kernel News" && list.At(1).Folder() == "Tech" && list.At(1).XmlUrl() == "https://kernel.example/rss")
+    expect(list.At(2).Title() == "https://deep.example/atom" && list.At(2).Folder() == "Deep")
+    const written = Serialize(list, "Mine & yours")
+    expect(holds(written, "<title>Mine &amp; yours</title>"))
+    const back = parsedOpml(written)
+    expect(back.Size() == 3)
+    var entries = list.Items()
+    while true {
+        const e = entries.Next() else { break }
+        var found = false
+        var others = back.Items()
+        while true {
+            const b = others.Next() else { break }
+            if b.XmlUrl() == e.XmlUrl() && b.Folder() == e.Folder() && b.Title() == e.Title() { found = true }
+        }
+        expect(found)
+    }
+    const tricky = cells.Handles<OpmlEntry>()
+    tricky.Add(NewOpmlEntry("Quote \" & <angle>", "https://q.test/?a=1&b=2", "", "F\"x"))
+    const t = parsedOpml(Serialize(tricky, "t"))
+    expect(t.Size() == 1)
+    expect(t.At(0).Title() == "Quote \" & <angle>")
+    expect(t.At(0).XmlUrl() == "https://q.test/?a=1&b=2")
+    expect(t.At(0).Folder() == "F\"x")
+    var thrown = false
+    const refused = OpmlParse("<rss></rss>") else {
+        thrown = true
+        cells.Handles<OpmlEntry>()
+    }
+    expect(refused.IsEmpty() && thrown)
+}
+
+test "article text is cleaned" {
+    const blocks = Render(fixture("article.html"), "https://site.example/post/1")
+    expect(blocks.Size() == 12)
+    var all = ""
+    var each = blocks.Items()
+    while true {
+        const b = each.Next() else { break }
+        all = all + b.Text() + "\n"
+    }
+    expect(!holds(all, "document.cookie") && !holds(all, "color: red") && !holds(all, "secret"))
+    const h = blocks.At(0)
+    expect(h.Kind().Value() == BlockKind.Heading.Value() && h.Level() == 2 && h.Text() == "Heading two")
+    expect(h.ToMarkup() == "<b>Heading </b><i><b>two</b></i>")
+    const p = blocks.At(1)
+    expect(p.Kind().Value() == BlockKind.Paragraph.Value())
+    expect(p.Text() == "Text with collapsed whitespace and a relative link, a bad link and & entity.")
+    var relative = false
+    var runs = p.Runs().Items()
+    while true {
+        const r = runs.Next() else { break }
+        if r.Text() == "relative link" { relative = r.Href() == "https://site.example/rel/link" }
+        if r.Text() == "bad link" { expect(r.Href() == "") }
+    }
+    expect(relative)
+    expect(!holds(p.ToMarkup(), "javascript"))
+    expect(holds(p.ToMarkup(), "&amp; entity"))
+    expect(blocks.At(2).Runs().At(0).Href() == "https://video.example/embed/1")
+    const img = blocks.At(3)
+    expect(img.Kind().Value() == BlockKind.Image.Value())
+    expect(img.Src() == "https://site.example/post/images/photo.jpg" && img.Alt() == "A photo")
+    expect(blocks.At(4).Marker() == "•" && blocks.At(4).Indent() == 1 && blocks.At(4).Text() == "One")
+    expect(blocks.At(5).Marker() == "•" && blocks.At(5).Text() == "Two")
+    expect(blocks.At(6).Marker() == "3." && blocks.At(6).Indent() == 2 && blocks.At(6).Text() == "Nested")
+    expect(blocks.At(7).Quote() == 1 && blocks.At(7).Text() == "Quoted" && blocks.At(7).Indent() == 0)
+    expect(blocks.At(8).Kind().Value() == BlockKind.Preformatted.Value() && blocks.At(8).Text() == "line 1\n  line 2 <tag>")
+    const br = blocks.At(9)
+    expect(br.Text() == "Line\nbreak bold both x < y")
+    expect(br.ToMarkup() == "Line\nbreak <b>bold </b><i><b>both </b></i><tt>x &lt; y</tt>")
+    expect(blocks.At(10).Kind().Value() == BlockKind.Rule.Value())
+    expect(blocks.At(11).Text() == "Name | Value")
+}
+
+test "text helpers" {
+    expect(PlainText("<p>Hello <b>world</b></p><p>Again</p>") == "Hello world Again")
+    expect(PlainText("no markup") == "no markup")
+    expect(PlainText("") == "")
+    expect(PlainText("<script>x</script>") == "")
+    const long = repeated("a", 50) + " " + repeated("b", 50) + " " + repeated("c", 50)
+    const ex = Excerpt("<p>" + long + "</p>", 120)
+    expect(text.EndsWith(ex, "…") && cells.CharCount(ex) <= 121 && !holds(ex, "c"))
+    const lazy = FirstImage("<p><img src=\"data:image/png;base64,AA\" data-src=\"lazy.png\"></p>", "https://a.test/x/")
+    expect(lazy == "https://a.test/x/lazy.png")
+    expect(FirstImage("<img src=\"javascript:1\"><img src=\"ok.gif\">", "https://a.test/") == "https://a.test/ok.gif")
+    expect(FirstImage("<p>none</p>", "https://a.test/") == "")
+    expect(SafeUrl("HTTPS://a") && SafeUrl("mailto:x@y") && !SafeUrl("javascript:x") && !SafeUrl("data:x"))
+}
+
+test "the store" {
+    const dir = scratchFolder("news-test")
+    const s = NewStore(dir)
+    const f = s.AddFeed("https://blog.example.com/feed.xml", "", "", "Tech")
+    expect(s.Folders().Contains("Tech"))
+    expect(s.AddFeed("https://blog.example.com/feed.xml", "", "", "").Same(f))
+    const now = moment(2024, 3, 6, 0, 0, 0.0)
+    expect(s.Merge(f, parsedFixture("rss2.xml", f.Url()), now) == 4)
+    expect(f.Title() == "Example & Co. Blog")
+    expect(f.Unread() == 4 && s.TotalUnread() == 4)
+    expect(s.Merge(f, parsedFixture("rss2.xml", f.Url()), now + 60) == 0)
+    var first = NoArticle()
+    var kept = s.Articles().Values().Items()
+    while true {
+        const a = kept.Next() else { break }
+        if a.Guid() == "tag:example.com,2024:release-2" { first = a.Clone() }
+    }
+    expect(!first.IsNull())
+    s.SetUnread(first, false)
+    s.SetStarred(first, true)
+    expect(f.Unread() == 3 && s.TotalStarred() == 1)
+    s.SaveNow()
+    const s2 = NewStore(dir)
+    expect(loaded(s2))
+    expect(s2.Feeds().Size() == 1)
+    expect(s2.Feeds().At(0).Folder() == "Tech" && s2.Feeds().At(0).Title() == "Example & Co. Blog")
+    expect(s2.Articles().Size() == 4 && s2.Feeds().At(0).Unread() == 3 && s2.TotalStarred() == 1)
+    expect(s2.MarkRead(s2.Articles().Values()) == 3 && s2.TotalUnread() == 0)
+    s2.SetKeepDays(30)
+    discard s2.Merge(s2.Feeds().At(0), NewParsedFeed(), moment(2024, 6, 1, 0, 0, 0.0))
+    expect(s2.Articles().Size() == 1 && s2.TotalStarred() == 1)
+    const entries = parsedOpml(fixture("subscriptions.opml"))
+    expect(s2.ImportEntries(entries).Size() == 3)
+    expect(s2.Feeds().Size() == 4 && s2.Folders().Contains("Deep"))
+    expect(s2.ImportEntries(entries).Size() == 0)
+    s2.RenameFolder("Tech", "Technology")
+    expect(s2.Feeds().At(0).Folder() == "Technology" && !s2.Folders().Contains("Tech"))
+    s2.RemoveFolder("Technology")
+    expect(s2.Feeds().At(0).Folder() == "")
+    s2.RemoveFeed(s2.Feeds().At(0))
+    expect(s2.Articles().Size() == 0 && s2.Feeds().Size() == 3)
+    s2.SaveNow()
+    discard values.RemoveFile(values.JoinPath([dir, "feeds.json"]))
+    discard values.RemoveFile(values.JoinPath([dir, "articles"]))
+    expect(values.RemoveFile(dir) == 0)
+}
+
+fn loaded(store Store) bool {
+    const done = store.Load() else { return false }
+    discard done
+    true
+}
+
+test "settings of the first versions are read once" {
+    const dir = scratchFolder("news-test")
+    const old = "{ \"refresh_minutes\": 60, \"keep_days\": 90, \"mark_read_on_open\": false, \"feeds\": [] }"
+    const meta = values.JoinPath([dir, "feeds.json"])
+    const wrote = values.WriteFile(meta, values.OctetsOfText(old)) else { false }
+    expect(wrote)
+    const s = NewStore(dir)
+    expect(loaded(s))
+    expect(s.LegacySettings() && s.RefreshMinutes() == 60 && s.KeepDays() == 90 && !s.MarkReadOnOpen())
+    s.TouchMeta()
+    s.SaveNow()
+    const s2 = NewStore(dir)
+    expect(loaded(s2))
+    expect(!s2.LegacySettings())
+    discard values.RemoveFile(meta)
+    discard values.RemoveFile(values.JoinPath([dir, "articles"]))
+    expect(values.RemoveFile(dir) == 0)
+}
+
+fn extracted(name String) String { Article(Decode(fixtureBytes(name), "text/html"), "") }
+
+fn hasImage(html String, baseUrl String, src String) bool {
+    var each = Render(html, baseUrl).Items()
+    while true {
+        const b = each.Next() else { break }
+        if b.Kind().Value() == BlockKind.Image.Value() && b.Src() == src return true
+    }
+    false
+}
+
+fn holdsAny(content String, parts [String]) bool {
+    var index usize = 0
+    while index < len(parts) {
+        if holds(content, parts[index]) return true
+        index += 1
+    }
+    false
+}
+
+test "articles of a newspaper page" {
+    const html = extracted("pages/newspaper.html")
+    const t = PlainText(html)
+    expect(holds(t, "voted eleven to four"))
+    expect(holds(t, "My children have only ever seen that river"))
+    expect(holds(t, "What happens next"))
+    expect(holds(t, "giving the river back"))
+    expect(holds(t, "maintenance costs could grow"))
+    expect(!holdsAny(t, ["Skip to content", "Politics", "morning briefing", "Most read", "Bridge closure"]))
+    expect(!holdsAny(t, ["Finally! This took", "Copyright", "cookies", "Freight yard sale falls through", "Share"]))
+    expect(!holds(html, "<script") && !holds(html, "<form"))
+    expect(hasImage(html, "https://gazette.example/2026/03/park", "https://gazette.example/media/river-park.jpg"))
+    const page = Decode(fixtureBytes("pages/newspaper.html"), "text/html")
+    const titled = Article(page, "City council approves the  new river park")
+    expect(Render(titled, "").At(0).Kind().Value() != BlockKind.Heading.Value())
+    expect(holds(PlainText(titled), "What happens next"))
+}
+
+test "articles of a blog page" {
+    const html = extracted("pages/blog.html")
+    const t = PlainText(html)
+    expect(holds(t, "seventeen degrees"))
+    expect(holds(t, "Feed with warmer water"))
+    expect(holds(t, "one part starter, three parts flour"))
+    expect(holds(t, "cut the time to peak"))
+    expect(!holdsAny(t, ["Notes from a home baker", "Recipes", "Share this", "A simple rye loaf"]))
+    expect(!holdsAny(t, ["Recent Posts", "December 2025", "fridge trick worked", "Proudly baked"]))
+    var code = false
+    var each = Render(html, "https://crumb.example/2026/01/starter").Items()
+    while true {
+        const b = each.Next() else { break }
+        if b.Kind().Value() == BlockKind.Preformatted.Value() && holds(b.Text(), "water:   60 g") { code = true }
+    }
+    expect(code)
+    expect(hasImage(html, "https://crumb.example/2026/01/starter", "https://crumb.example/wp-content/uploads/2026/01/starter-jar.jpg"))
+}
+
+test "articles of a page without structure" {
+    const html = extracted("pages/divsoup.html")
+    const t = PlainText(html)
+    expect(holds(t, "café au lait"))
+    expect(holds(t, "returned this week"))
+    expect(holds(t, "Tickets sold out"))
+    expect(holds(t, "The journey takes eleven hours"))
+    expect(holds(t, "single track"))
+    expect(!holdsAny(t, ["Log in", "Deals", "weekly rail newsletter", "Ten scenic railway", "Save 20 percent", "Advertise"]))
+    expect(hasImage(html, "https://rail.example/news/night-trains", "https://rail.example/img/sleeper-car.jpg"))
+}
+
+test "articles of a documentation page" {
+    const t = PlainText(extracted("pages/docs.html"))
+    expect(holds(t, "a few lines can go missing"))
+    expect(holds(t, "Copy and truncate"))
+    expect(holds(t, "Nothing is lost"))
+    expect(holds(t, "Loses lines"))
+    expect(!holds(t, "On this page"))
+    expect(!holds(t, "Previous: File permissions"))
+}
+
+test "extraction helpers" {
+    expect(Article("", "") == "")
+    expect(Article("<html><body><ul><li><a href='/a'>A</a></li><li><a href='/b'>B</a></li></ul></body></html>", "") == "")
+    expect(IsTruncated("<p>Short teaser.</p>"))
+    const para = repeated("word ", 60)
+    const long = "<p>" + para + "</p><p>" + para + "</p>"
+    expect(!IsTruncated(long))
+    expect(IsTruncated("<p>" + para + "</p><p>" + para + " and then…</p>"))
+    expect(IsTruncated("<p>" + para + "</p><p>" + para + " [...]</p>"))
+    expect(IsTruncated("<p>" + para + "</p><p>" + para + " … <a href='x'>Continue reading</a></p>"))
+    expect(!IsTruncated("<p>Wait... " + para + "</p><p>" + para + "</p>"))
+    expect(Improves("<p>" + para + para + "</p>", "<p>Short teaser.</p>"))
+    expect(!Improves("<p>" + para + "</p>", long))
+    expect(CharsetOf("text/html; charset=ISO-8859-1", "") == "iso-8859-1")
+    expect(CharsetOf("text/html", "<meta charset=\"windows-1252\">") == "windows-1252")
+    expect(CharsetOf("", "<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\">") == "utf-8")
+    const latin = values.OctetsOfInts([99, 97, 102, 233])
+    expect(Decode(latin, "text/html; charset=iso-8859-1") == "café")
+    expect(Decode(latin, "text/html") == "café")
+    expect(Decode(values.OctetsOfText("café"), "text/html") == "café")
+}
+
+fn textIs(found Option<String>, wanted String) bool {
+    match found {
+        Some(value): value == wanted
+        None: false
+    }
+}
+
+test "full articles are kept on disk" {
+    const dir = scratchFolder("news-full")
+    const cache = NewFullText(NewFetcher(), .Some(strings.Copy(dir)))
+    expect(cache.Cached("https://a.test/1").IsNone())
+    cache.Store("https://a.test/1", "<p>Body</p>")
+    const again = NewFullText(NewFetcher(), .Some(strings.Copy(dir)))
+    expect(textIs(again.Cached("https://a.test/1"), "<p>Body</p>"))
+    expect(again.Cached("").IsNone())
+    const file = values.JoinPath([dir, platform.ComputeForText(platform.ChecksumType.Sha1, "https://a.test/1") + ".html"])
+    expect(values.FileExists(file))
+    discard values.RemoveFile(file)
+    expect(values.RemoveFile(dir) == 0)
+}
+
+fn madeArticle(title String, html String) Article {
+    const a = NewArticle()
+    a.SetFeedId("f")
+    a.SetGuid(title)
+    a.SetTitle(title)
+    a.ApplyContent(html)
+    a
+}
+
+test "muted words" {
+    const list = NewMuteListFromStrv(cells.TextsOf([
+        "text:Spoiler", "word:cat", "regex:elect(ion|ed)s?", "plain phrase", "", "word:", "regex:([bad"
+    ]))
+    expect(list.Rules().Size() == 5)
+    expect(list.Rules().At(3).Kind().Value() == MuteKind.Contains.Value() && list.Rules().At(3).Pattern() == "plain phrase")
+    expect(!list.Rules().At(4).Valid())
+    expect(list.Match(madeArticle("Big SPOILERS ahead", "<p>x</p>")).Pattern() == "Spoiler")
+    expect(list.Match(madeArticle("A cat on the roof", "")).Pattern() == "cat")
+    expect(list.Match(madeArticle("Concatenate strings", "<p>catalogue</p>")).IsNull())
+    expect(!list.Match(madeArticle("News", "<p>The CAT.</p>")).IsNull())
+    expect(list.Match(madeArticle("Local Elections today", "")).Pattern() == "elect(ion|ed)s?")
+    expect(!list.Match(madeArticle("Selected works", "")).IsNull())
+    expect(list.Match(madeArticle("Nothing here", "<p>A plainphrase? no</p>")).IsNull())
+    expect(!list.Match(madeArticle("Something", "<p>with a Plain Phrase inside</p>")).IsNull())
+    const word = NewMuteRule("New York", .Word)
+    expect(word.Matches("Flights to New York.", "flights to new york."))
+    expect(!word.Matches("New Yorker magazine", "new yorker magazine"))
+    expect(word.Matches("new yorker, new york", "new yorker, new york"))
+    const accent = NewMuteRule("café", .Word)
+    expect(accent.Matches("Le Café", "le café"))
+    expect(!accent.Matches("cafés", "cafés"))
+    expect(MuteRuleRegexProblem("(open").IsSome() && MuteRuleRegexProblem("ok+").IsNone())
+    const back = list.ToStrv()
+    expect(back.At(0) == "text:Spoiler" && back.At(1) == "word:cat" && back.At(3) == "text:plain phrase")
+    expect(NewMuteListFromStrv(cells.TextsOf(["text:Cat", "text:cat", "word:cat"])).Rules().Size() == 2)
+    expect(NewMuteList().Match(madeArticle("x", "")).IsNull())
+}
+
+fn imageTable() cells.Map<String, values.Octets> {
+    cells.TextMap<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() })
+}
+
+fn savedAdd(store SavedStore, a Article, html String, full bool, images cells.Map<String, values.Octets>, now i64) SavedArticle {
+    const saved = store.Add(a, "Site", html, full, images, now) else { return NoSavedArticle() }
+    saved
+}
+
+test "saved articles" {
+    const dir = scratchFolder("news-saved")
+    const store = NewSavedStore(dir)
+    store.SetLimitBytes(4000)
+    const a = madeArticle("First", "")
+    a.SetLink("https://s.test/1")
+    a.SetThumbnail("https://s.test/t.jpg")
+    a.SetPublished(100)
+    const images = imageTable()
+    images.Set("https://s.test/a.png", values.NewOctets(1000))
+    images.Set("https://s.test/t.jpg", values.NewOctets(500))
+    const html = "<p>Saved body</p><img src=\"a.png\">"
+    const first = savedAdd(store, a, html, true, images, 1000)
+    expect(!first.IsNull())
+    expect(store.IsSaved(a.Key()) && first.Size() == values.LongOfU64(text.ByteLen(html)) + 1500 && first.Images().Size() == 2)
+    expect(store.ContentOf(first) == html)
+    const local = store.LocalImages(first)
+    const picture = cells.OrEmpty(local.Get("https://s.test/a.png"))
+    expect(picture != "" && values.FileExists(picture))
+    const urls = SavedStoreImageUrls(html, a.Link(), a.Thumbnail())
+    expect(urls.Size() == 2 && urls.At(0) == "https://s.test/a.png" && urls.At(1) == "https://s.test/t.jpg")
+
+    const reload = NewSavedStore(dir)
+    reload.Load()
+    expect(reload.Items().Size() == 1)
+    const r = reload.Find(a.Key())
+    expect(!r.IsNull())
+    expect(r.Title() == "First" && r.SourceName() == "Site" && r.Full() && r.Images().Size() == 2 && r.SavedAt() == 1000)
+    const copy = reload.ToArticle(r)
+    expect(copy.FeedId() == SavedStoreFeedId() && copy.Guid() == a.Key() && copy.Content() == html)
+    expect(copy.SourceName() == "Site" && !copy.Unread())
+
+    const b = madeArticle("Second", "")
+    const big = imageTable()
+    big.Set("https://s.test/b.png", values.NewOctets(3000))
+    expect(!savedAdd(store, b, "<p>Two</p>", false, big, 2000).IsNull())
+    expect(store.Items().Size() == 1 && !store.IsSaved(a.Key()) && store.IsSaved(b.Key()))
+    expect(!values.FileExists(picture))
+    expect(store.TotalSize() <= store.LimitBytes())
+
+    const huge = imageTable()
+    huge.Set("https://s.test/huge.png", values.NewOctets(5000))
+    const third = savedAdd(store, madeArticle("Third", ""), "<p>Three</p>", false, huge, 3000)
+    expect(!third.IsNull() && third.Images().Size() == 0)
+    expect(store.Sorted().At(0).Title() == "Third")
+    var refusal = ""
+    const refused = store.Add(madeArticle("Too big", ""), "Site", repeated("x", 5000), false, imageTable(), 4000) else problem {
+        refusal = text.Copy(problem.Code)
+        NoSavedArticle()
+    }
+    expect(refused.IsNull() && refusal == "Singularity.Apps.News.SavedError.TOO_LARGE")
+    store.SetLimitBytes(20)
+    const evicted = store.EnforceLimit(NoSavedArticle())
+    expect(evicted.Size() == 1 && store.Items().Size() == 1 && store.Items().At(0).Title() == "Third")
+    var each = store.Sorted().Items()
+    while true {
+        const s = each.Next() else { break }
+        store.Remove(s)
+    }
+    expect(store.Items().Size() == 0)
+    const empty = NewSavedStore(dir)
+    empty.Load()
+    expect(empty.Items().Size() == 0)
+    discard values.RemoveFile(values.JoinPath([dir, "index.json"]))
+    expect(values.RemoveFile(dir) == 0)
+}

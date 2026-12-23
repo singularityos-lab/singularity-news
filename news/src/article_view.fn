@@ -3,7 +3,6 @@ package news
 import sinty
 import sinty.cells
 import sinty.fibers
-import sinty.i18n
 import sinty.numeric
 import sinty.platform
 import sinty.streams
@@ -267,7 +266,7 @@ struct ArticleView implements cells.Handle<ArticleView> {
         const address = cells.Read(self.cell, fn(data articleViewData) String { strings.Copy(data.baseUrl) })
         const blocks = Render(html, address)
         if blocks.Size() == 0 {
-            self.append(i18n.Tr("No text in this article. Open it in the browser."))
+            self.append(Tr("No text in this article. Open it in the browser."))
             self.mark("caption", 0)
             return
         }
@@ -521,5 +520,5 @@ fn sameArticlePicture(left articlePicture, right articlePicture) bool {
 
 fn formatFullDate(stamp i64) String {
     const dt = platform.DateTimeFromUnixLocal(stamp)
-    values.Replaced(dt.Format(i18n.Tr("%A, %e %B %Y at %H:%M")), "  ", " ")
+    values.Replaced(dt.Format(Tr("%A, %e %B %Y at %H:%M")), "  ", " ")
 }

@@ -1,7 +1,6 @@
 package news
 
 import sinty.cells
-import sinty.i18n
 import sinty.platform
 import sinty.values
 import sinty.xmldoc
@@ -103,11 +102,11 @@ fn OpmlParse(data String) Result<cells.List<OpmlEntry>, values.Fault> {
     const text = cells.Strip(data)
     const doc = xmldoc.Parse(text, ((xmldoc.Recover() | xmldoc.NoNet()) | xmldoc.NoError()) | xmldoc.NoWarning())
     if doc.IsNull() {
-        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The file is not an OPML subscription list.")))
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("The file is not an OPML subscription list.")))
     }
     const root = doc.Root()
     if root.IsNull() || values.Down(root.Name()) != "opml" {
-        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", i18n.Tr("The file is not an OPML subscription list.")))
+        return .Err(values.NewFault("Singularity.Apps.News.FeedError.NOT_A_FEED", Tr("The file is not an OPML subscription list.")))
     }
     var c = root.Children()
     while !c.IsNull() {
