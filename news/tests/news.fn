@@ -276,7 +276,7 @@ test "text helpers" {
 
 test "the store" {
     const dir = scratchFolder("news-test")
-    const s = NewStore(dir)
+    const s = NewStore(text.Copy(dir))
     const f = s.AddFeed("https://blog.example.com/feed.xml", "", "", "Tech")
     expect(s.Folders().Contains("Tech"))
     expect(s.AddFeed("https://blog.example.com/feed.xml", "", "", "").Same(f))
@@ -296,7 +296,7 @@ test "the store" {
     s.SetStarred(first, true)
     expect(f.Unread() == 3 && s.TotalStarred() == 1)
     s.SaveNow()
-    const s2 = NewStore(dir)
+    const s2 = NewStore(text.Copy(dir))
     expect(loaded(s2))
     expect(s2.Feeds().Size() == 1)
     expect(s2.Feeds().At(0).Folder() == "Tech" && s2.Feeds().At(0).Title() == "Example & Co. Blog")
@@ -316,8 +316,8 @@ test "the store" {
     s2.RemoveFeed(s2.Feeds().At(0))
     expect(s2.Articles().Size() == 0 && s2.Feeds().Size() == 3)
     s2.SaveNow()
-    discard values.RemoveFile(values.JoinPath([dir, "feeds.json"]))
-    discard values.RemoveFile(values.JoinPath([dir, "articles"]))
+    discard values.RemoveFile(values.JoinPath([text.Copy(dir), "feeds.json"]))
+    discard values.RemoveFile(values.JoinPath([text.Copy(dir), "articles"]))
     expect(values.RemoveFile(dir) == 0)
 }
 
@@ -330,19 +330,19 @@ fn loaded(store Store) bool {
 test "settings of the first versions are read once" {
     const dir = scratchFolder("news-test")
     const old = "{ \"refresh_minutes\": 60, \"keep_days\": 90, \"mark_read_on_open\": false, \"feeds\": [] }"
-    const meta = values.JoinPath([dir, "feeds.json"])
+    const meta = values.JoinPath([text.Copy(dir), "feeds.json"])
     const wrote = values.WriteFile(meta, values.OctetsOfText(old)) else { false }
     expect(wrote)
-    const s = NewStore(dir)
+    const s = NewStore(text.Copy(dir))
     expect(loaded(s))
     expect(s.LegacySettings() && s.RefreshMinutes() == 60 && s.KeepDays() == 90 && !s.MarkReadOnOpen())
     s.TouchMeta()
     s.SaveNow()
-    const s2 = NewStore(dir)
+    const s2 = NewStore(text.Copy(dir))
     expect(loaded(s2))
     expect(!s2.LegacySettings())
     discard values.RemoveFile(meta)
-    discard values.RemoveFile(values.JoinPath([dir, "articles"]))
+    discard values.RemoveFile(values.JoinPath([text.Copy(dir), "articles"]))
     expect(values.RemoveFile(dir) == 0)
 }
 
@@ -462,7 +462,7 @@ test "full articles are kept on disk" {
     const again = NewFullText(NewFetcher(), .Some(text.Copy(dir)))
     expect(textIs(again.Cached("https://a.test/1"), "<p>Body</p>"))
     expect(again.Cached("").IsNone())
-    const file = values.JoinPath([dir, platform.ComputeForText(platform.ChecksumType.Sha1, "https://a.test/1") + ".html"])
+    const file = values.JoinPath([text.Copy(dir), platform.ComputeForText(platform.ChecksumType.Sha1, "https://a.test/1") + ".html"])
     expect(values.FileExists(file))
     discard values.RemoveFile(file)
     expect(values.RemoveFile(dir) == 0)
@@ -517,7 +517,7 @@ fn savedAdd(store SavedStore, a Article, html String, full bool, images cells.Ma
 
 test "saved articles" {
     const dir = scratchFolder("news-saved")
-    const store = NewSavedStore(dir)
+    const store = NewSavedStore(text.Copy(dir))
     store.SetLimitBytes(4000)
     const a = madeArticle("First", "")
     a.SetLink("https://s.test/1")
@@ -537,7 +537,7 @@ test "saved articles" {
     const urls = SavedStoreImageUrls(html, a.Link(), a.Thumbnail())
     expect(urls.Size() == 2 && urls.At(0) == "https://s.test/a.png" && urls.At(1) == "https://s.test/t.jpg")
 
-    const reload = NewSavedStore(dir)
+    const reload = NewSavedStore(text.Copy(dir))
     reload.Load()
     expect(reload.Items().Size() == 1)
     const r = reload.Find(a.Key())
@@ -575,9 +575,9 @@ test "saved articles" {
         store.Remove(s)
     }
     expect(store.Items().Size() == 0)
-    const empty = NewSavedStore(dir)
+    const empty = NewSavedStore(text.Copy(dir))
     empty.Load()
     expect(empty.Items().Size() == 0)
-    discard values.RemoveFile(values.JoinPath([dir, "index.json"]))
+    discard values.RemoveFile(values.JoinPath([text.Copy(dir), "index.json"]))
     expect(values.RemoveFile(dir) == 0)
 }

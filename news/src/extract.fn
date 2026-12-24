@@ -74,10 +74,10 @@ struct FullText implements cells.Handle<FullText> {
 
     fn Store(self, link String, html String) void {
         self.Memory().Set(strings.Copy(link), strings.Copy(html))
-        discard values.MakeDirectories(self.Dir())
+        discard values.MakePrivateDirectories(self.Dir())
         var failure Option<values.Fault> = .None
         while true {
-            const got = values.WriteFile(self.PathFor(link), values.OctetsOfText(html)) else fault {
+            const got = values.WritePrivateFile(self.PathFor(link), values.OctetsOfText(html)) else fault {
                 failure = .Some(fault)
                 break
             }

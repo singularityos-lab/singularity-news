@@ -184,7 +184,7 @@ fn NewImageCache() ImageCache {
     made.Session().SetUserAgent("SingularityNews/0.1 (+https://github.com/singularityos-lab)")
     made.Session().SetTimeout(30)
     made.SetDir(values.JoinPath([values.UserCacheDirectory(), "singularity-news", "images"]))
-    discard values.MakeDirectories(made.Dir())
+    discard values.MakePrivateDirectories(made.Dir())
     made
 }
 
