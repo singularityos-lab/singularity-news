@@ -333,6 +333,7 @@ struct MutedWordsDialog {
         while true {
             const child = self.parts.list.GetFirstChild() else { break }
             self.parts.list.Remove(child)
+            sit.ReleaseWidget(child)
         }
         const list = self.currentList()
         const group = sinty.NewPreferencesGroup(Tr("Muted"))

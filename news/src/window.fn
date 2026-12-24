@@ -432,7 +432,7 @@ struct NewsWindow implements cells.Handle<NewsWindow> {
 
     fn rebuildSidebar(self) void {
         const content = self.ui().sidebar.Content
-        sinty.ClearBox(content)
+        emptyBox(content)
         self.rows().Clear()
         self.badges().Clear()
         self.watchFeeds()
@@ -647,7 +647,7 @@ struct NewsWindow implements cells.Handle<NewsWindow> {
 
     fn updateEmpty(self) void {
         const listEmpty = self.ui().listEmpty
-        sinty.ClearBox(listEmpty)
+        emptyBox(listEmpty)
         listEmpty.Append(self.buildEmpty())
     }
 
@@ -1567,12 +1567,22 @@ fn launchFrom(window sit.Window, address String) void {
     sit.NewUriLauncher(address).LaunchAsync(.Some(window), .None, fn(launcher sit.UriLauncher, $result sit.UriLaunchResult) void { discard launcher.LaunchFinish($result) })
 }
 
+/// Removes the children of a box that is filled again with new ones.
+fn emptyBox(box sit.Box) void {
+    while true {
+        const child = box.GetFirstChild() else { break }
+        box.Remove(child)
+        sit.ReleaseWidget(child)
+    }
+}
+
 fn popupMenu(menu sinty.ContextMenu, x f64, y f64) void {
     menu.PointAt(values.IntOfF64(x), values.IntOfF64(y))
     menu.Popover.SetPosition(.Bottom)
     discard menu.Popover.OnClosed(fn() void capture(menu) {
         discard sit.AddIdle(200, fn() bool capture(menu) {
             menu.Popover.Unparent()
+            sit.ReleaseWidget(menu.Popover)
             false
         })
     })

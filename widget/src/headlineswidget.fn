@@ -299,6 +299,7 @@ fn showHeadlines(card headlinesInstance, headlines col.Vec<headline>) void {
     while true {
         const child = card.list.GetFirstChild() else { break }
         card.list.Remove(child)
+        sit.ReleaseWidget(child)
     }
     card.empty.SetVisible(headlines.Len() == 0)
     card.list.SetVisible(headlines.Len() > 0)

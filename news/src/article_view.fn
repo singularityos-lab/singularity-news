@@ -24,6 +24,7 @@ struct articleViewData {
     loading streams.Cancellable
     links cells.List<articleLink>
     pictures cells.List<articlePicture>
+    anchored cells.List<sit.WidgetRef>
     hoveringLink bool
     baseUrl String
     lastWidth i32
@@ -62,6 +63,8 @@ struct ArticleView implements cells.Handle<ArticleView> {
     fn loading(self) streams.Cancellable { cells.Read(self.cell, fn(data articleViewData) streams.Cancellable { data.loading.Clone() }) }
 
     fn links(self) cells.List<articleLink> { cells.Read(self.cell, fn(data articleViewData) cells.List<articleLink> { data.links.Clone() }) }
+
+    fn anchored(self) cells.List<sit.WidgetRef> { cells.Read(self.cell, fn(data articleViewData) cells.List<sit.WidgetRef> { data.anchored.Clone() }) }
 
     fn pictures(self) cells.List<articlePicture> { cells.Read(self.cell, fn(data articleViewData) cells.List<articlePicture> { data.pictures.Clone() }) }
 
@@ -263,6 +266,8 @@ struct ArticleView implements cells.Handle<ArticleView> {
         self.links().Clear()
         self.pictures().Clear()
         buffer.SetText("", 0)
+        for old in self.anchored().Items() { sit.ReleaseWidget(old) }
+        self.anchored().Clear()
         const address = cells.Read(self.cell, fn(data articleViewData) String { strings.Copy(data.baseUrl) })
         const blocks = Render(html, address)
         if blocks.Size() == 0 {
@@ -297,6 +302,7 @@ struct ArticleView implements cells.Handle<ArticleView> {
             sep.SetMarginTop(8)
             sep.SetMarginBottom(8)
             self.text().AddChildAtAnchor(sep, anchor)
+            self.anchored().Add(sep.AsWidget())
             return
         }
         if b.Marker() != "" { self.append(b.Marker() + " ") }
@@ -342,6 +348,7 @@ struct ArticleView implements cells.Handle<ArticleView> {
             pic.AddController(c)
         }
         self.text().AddChildAtAnchor(pic, anchor)
+        self.anchored().Add(pic.AsWidget())
         const cancel = self.loading()
         const owner = self.Clone()
         const address = b.Src()
@@ -495,6 +502,7 @@ fn NewArticleView() ArticleView {
             sourceLabel = source titleLabel = title metaLabel = meta noticeBox = notice noticeLabel = said noticeButton = button noticeSpinner = spinner
             text = text buffer = buffer loading = streams.NoCancellable()
             links = cells.NewList<articleLink>(copyArticleLink, sameArticleLink) pictures = cells.NewList<articlePicture>(copyArticlePicture, sameArticlePicture)
+            anchored = cells.NewList<sit.WidgetRef>(fn(value sit.WidgetRef) sit.WidgetRef { value }, fn(left sit.WidgetRef, right sit.WidgetRef) bool { left.Id().Slot == right.Id().Slot && left.Id().Generation == right.Id().Generation })
             hoveringLink = false baseUrl = "" lastWidth = 0 refitId = 0
             openLinkEvent = cells.NewSignal<String>() noticeActionEvent = cells.NewSignal<bool>()
         })
