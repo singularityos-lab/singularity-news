@@ -78,13 +78,21 @@ struct ImageCache implements cells.Handle<ImageCache> {
     }
 
     fn Remember(self, key String, tex sit.Texture) void {
+        self.forget(key)
         self.Memory().Set(strings.Copy(key), tex)
         discard self.Order().Remove(key)
         self.Order().Add(strings.Copy(key))
         while self.Order().Size() > ImageCacheMaxMemory() {
             const old = self.Order().RemoveAt(0)
-            discard self.Memory().Unset(old)
+            self.forget(old)
         }
+    }
+
+    /// Drops a picture from memory; it lasts as long as a widget shows it.
+    fn forget(self, key String) void {
+        const held = self.Memory().Get(key) else { return }
+        discard self.Memory().Unset(key)
+        sit.ReleasePaintable(held)
     }
 
     fn RegisterLocal(self, files cells.Map<String, String>) void {
