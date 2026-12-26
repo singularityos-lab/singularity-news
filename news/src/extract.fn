@@ -759,7 +759,7 @@ fn Improves(extracted String, feedContent String) bool {
 fn CharsetOf(contentType String, head String) String {
     const ct = values.Down(contentType)
     var at = cells.IndexOf(ct, "charset=", 0)
-    if at >= 0 return values.Replaced(values.Replaced(cells.Strip(cells.Split(cells.Substring(ct, at + 8, -1), ";", 0).At(0)), "\"", ""), "'", "")
+    if at >= 0 return values.Replaced(values.Replaced(cells.Strip(cells.Split(cells.Substring(ct, at + 8, -1) + ";", ";", 2).At(0)), "\"", ""), "'", "")
     const h = values.Down(head)
     at = cells.IndexOf(h, "charset=", 0)
     if at < 0 return ""
