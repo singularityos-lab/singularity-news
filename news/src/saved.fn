@@ -298,13 +298,9 @@ struct SavedStore implements cells.Handle<SavedStore> {
         }
         match failure {
             Some(raised): {
-                if raised.Matches("GLib.FileError") {
-                    const e = raised.Clone()
-                    self.RemoveFiles(s)
-                    return .Err(values.NewFault("Singularity.Apps.News.SavedError.WRITE", e.Message))
-                } else {
-                    return .Err(raised.Clone())
-                }
+                const e = raised.Clone()
+                self.RemoveFiles(s)
+                return .Err(values.NewFault("Singularity.Apps.News.SavedError.WRITE", e.Message))
             }
             None: {}
         }
