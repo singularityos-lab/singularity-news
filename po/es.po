@@ -1,0 +1,658 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-news\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "%A, %e %B %Y at %H:%M"
+msgstr "%A, %e de %B de %Y, %H:%M"
+
+#, c-format
+msgid "%d article marked as read"
+msgid_plural "%d articles marked as read"
+msgstr[0] "%d artículo marcado como leído"
+msgstr[1] "%d artículos marcados como leídos"
+
+#, c-format
+msgid "%d feed could not be updated"
+msgid_plural "%d feeds failed to update"
+msgstr[0] "No se pudo actualizar %d fuente"
+msgstr[1] "No se pudieron actualizar %d fuentes"
+
+#, c-format
+msgid "%d feed imported"
+msgid_plural "%d feeds imported"
+msgstr[0] "%d fuente importada"
+msgstr[1] "%d fuentes importadas"
+
+#, c-format
+msgid "%d hour ago"
+msgid_plural "%d hours ago"
+msgstr[0] "hace %d hora"
+msgstr[1] "hace %d horas"
+
+#, c-format
+msgid "%d min"
+msgid_plural "%d min"
+msgstr[0] "%d min"
+msgstr[1] "%d min"
+
+#, c-format
+msgid "%d minute ago"
+msgid_plural "%d minutes ago"
+msgstr[0] "hace %d minuto"
+msgstr[1] "hace %d minutos"
+
+#, c-format
+msgid "%d muted article dimmed"
+msgid_plural "%d muted articles dimmed"
+msgstr[0] "%d artículo silenciado atenuado"
+msgstr[1] "%d artículos silenciados atenuados"
+
+#, c-format
+msgid "%d muted article hidden"
+msgid_plural "%d muted articles hidden"
+msgstr[0] "%d artículo silenciado oculto"
+msgstr[1] "%d artículos silenciados ocultos"
+
+#, c-format
+msgid "%d muted article shown"
+msgid_plural "%d muted articles shown"
+msgstr[0] "%d artículo silenciado visible"
+msgstr[1] "%d artículos silenciados visibles"
+
+#, c-format
+msgid "%d new article"
+msgid_plural "%d new articles"
+msgstr[0] "%d artículo nuevo"
+msgstr[1] "%d artículos nuevos"
+
+#, c-format
+msgid "%d saved article, %s of %s used"
+msgid_plural "%d saved articles, %s of %s used"
+msgstr[0] "%d artículo guardado, %s de %s usados"
+msgstr[1] "%d artículos guardados, %s de %s usados"
+
+msgid "A feed address or a website with a feed."
+msgstr "La dirección de una fuente o un sitio que tenga una."
+
+#, c-format
+msgid "Access refused (error %u)."
+msgstr "Acceso rechazado (error %u)."
+
+msgid "Add"
+msgstr "Añadir"
+
+msgid "Add Feed"
+msgstr "Añadir fuente"
+
+msgid "Add Feed (Ctrl+N)"
+msgstr "Añadir fuente (Ctrl+N)"
+
+msgid "Add Feed…"
+msgstr "Añadir fuente…"
+
+msgid "Add a Word or Phrase"
+msgstr "Añadir una palabra o frase"
+
+msgid "Address"
+msgstr "Dirección"
+
+msgid "All Articles"
+msgstr "Todos los artículos"
+
+msgid "All Caught Up"
+msgstr "Estás al día"
+
+msgid "Already following every feed in this file."
+msgstr "Ya sigues todas las fuentes de este archivo."
+
+msgid "Already following this feed."
+msgstr "Ya sigues esta fuente."
+
+msgid "Always"
+msgstr "Siempre"
+
+msgid "Articles"
+msgstr "Artículos"
+
+msgid "Articles that mention these words are hidden or dimmed, as chosen in Settings."
+msgstr "Los artículos que mencionan estas palabras se ocultan o se atenúan, según lo elegido en Configuración."
+
+msgid "Bring your subscriptions from another reader"
+msgstr "Trae tus suscripciones de otro lector"
+
+msgid "Can't Save the Article"
+msgstr "No se puede guardar el artículo"
+
+msgid "Can't Update This Feed"
+msgstr "No se puede actualizar esta fuente"
+
+msgid "Clear Search"
+msgstr "Borrar búsqueda"
+
+msgid "Close Window"
+msgstr "Cerrar ventana"
+
+msgid "Contains"
+msgstr "Contiene"
+
+msgid "Copy Feed Address"
+msgstr "Copiar dirección de la fuente"
+
+msgid "Could Not Export"
+msgstr "No se pudo exportar"
+
+msgid "Could Not Import"
+msgstr "No se pudo importar"
+
+#, c-format
+msgid "Could not connect: %s"
+msgstr "No se pudo conectar: %s"
+
+#, c-format
+msgid "Could not create %s."
+msgstr "No se pudo crear %s."
+
+msgid "Couldn't load the full article."
+msgstr "No se pudo cargar el artículo completo."
+
+msgid "Create"
+msgstr "Crear"
+
+msgid "Delete"
+msgstr "Eliminar"
+
+#, c-format
+msgid "Delete %s?"
+msgstr "¿Eliminar %s?"
+
+msgid "Delete Folder…"
+msgstr "Eliminar carpeta…"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Everything here is already read"
+msgstr "Aquí ya está todo leído"
+
+msgid "Everything is up to date"
+msgstr "Todo está al día"
+
+msgid "Export OPML…"
+msgstr "Exportar OPML…"
+
+msgid "Export Subscriptions"
+msgstr "Exportar suscripciones"
+
+msgid "Feed"
+msgstr "Fuente"
+
+msgid "Feed deleted (error 410)."
+msgstr "Fuente eliminada (error 410)."
+
+msgid "Feed not found (error 404)."
+msgstr "Fuente no encontrada (error 404)."
+
+msgid "Feeds"
+msgstr "Fuentes"
+
+msgid "Feeds in this folder move out of it."
+msgstr "Las fuentes de esta carpeta salen de ella."
+
+msgid "File"
+msgstr "Archivo"
+
+msgid "Find"
+msgstr "Buscar"
+
+msgid "Find an article by its words"
+msgstr "Encuentra un artículo por sus palabras"
+
+msgid "Folder"
+msgstr "Carpeta"
+
+msgid "Folder Name"
+msgstr "Nombre de la carpeta"
+
+msgid "Follow a website or a feed address"
+msgstr "Sigue un sitio o la dirección de una fuente"
+
+msgid "Follow another website"
+msgstr "Seguir otro sitio"
+
+msgid "Follow websites and feeds"
+msgstr "Sigue sitios y fuentes"
+
+msgid "For example (spoiler|leak)s?"
+msgstr "Por ejemplo (spoiler|leak)s?"
+
+msgid "For example example.com or https://example.com/feed.xml"
+msgstr "Por ejemplo example.com o https://example.com/feed.xml"
+
+msgid "Full Article"
+msgstr "Artículo completo"
+
+#, c-format
+msgid "Full article from %s"
+msgstr "Artículo completo de %s"
+
+msgid "Full article not found on the page."
+msgstr "No se encontró el artículo completo en la página."
+
+#, c-format
+msgid "Full article saved %s"
+msgstr "Artículo completo guardado %s"
+
+msgid "Headlines"
+msgstr "Titulares"
+
+msgid "Hide"
+msgstr "Ocultar"
+
+msgid "Import OPML"
+msgstr "Importar OPML"
+
+msgid "Import OPML…"
+msgstr "Importar OPML…"
+
+msgid "Import Subscriptions"
+msgstr "Importar suscripciones"
+
+msgid "Invalid address."
+msgstr "Dirección no válida."
+
+#, c-format
+msgid "It mentions %s. Select it to read it."
+msgstr "Menciona %s. Selecciónalo para leerlo."
+
+msgid "Load Full Article"
+msgstr "Cargar el artículo completo"
+
+msgid "Loading the full article…"
+msgstr "Cargando el artículo completo…"
+
+msgid "Look for new articles now"
+msgstr "Buscar artículos nuevos ahora"
+
+msgid "Looking for the feed…"
+msgstr "Buscando la fuente…"
+
+msgid "Mark All as Read"
+msgstr "Marcar todo como leído"
+
+msgid "Mark All as Read (Ctrl+Shift+A)"
+msgstr "Marcar todo como leído (Ctrl+Mayús+A)"
+
+msgid "Mark as Read"
+msgstr "Marcar como leído"
+
+msgid "Mark as Read (M)"
+msgstr "Marcar como leído (M)"
+
+msgid "Mark as Read or Unread"
+msgstr "Marcar como leído o no leído"
+
+msgid "Mark as Unread (M)"
+msgstr "Marcar como no leído (M)"
+
+msgid "Matching ignores upper and lower case."
+msgstr "No se distinguen mayúsculas y minúsculas."
+
+msgid "Move To"
+msgstr "Mover a"
+
+msgid "Mute"
+msgstr "Silenciar"
+
+msgid "Muted"
+msgstr "Silenciado"
+
+msgid "Muted Article"
+msgstr "Artículo silenciado"
+
+msgid "Muted Words"
+msgstr "Palabras silenciadas"
+
+msgid "Muted Words…"
+msgstr "Palabras silenciadas…"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Never"
+msgstr "Nunca"
+
+msgid "New Folder"
+msgstr "Nueva carpeta"
+
+msgid "New Folder…"
+msgstr "Nueva carpeta…"
+
+msgid "News"
+msgstr "Noticias"
+
+msgid "News Subscriptions"
+msgstr "Suscripciones de Noticias"
+
+msgid "Next Article"
+msgstr "Artículo siguiente"
+
+msgid "No Article Selected"
+msgstr "Ningún artículo seleccionado"
+
+msgid "No Articles"
+msgstr "No hay artículos"
+
+msgid "No Folder"
+msgstr "Sin carpeta"
+
+msgid "No Results"
+msgstr "Sin resultados"
+
+msgid "No Saved Articles"
+msgstr "No hay artículos guardados"
+
+msgid "No Starred Articles"
+msgstr "No hay artículos con estrella"
+
+msgid "No article selected. J and K move between articles."
+msgstr "Ningún artículo seleccionado. J y K pasan de un artículo a otro."
+
+msgid "No articles yet."
+msgstr "Aún no hay artículos."
+
+msgid "No feed at this address."
+msgstr "No hay ninguna fuente en esta dirección."
+
+msgid "No feeds. Subscribe in News."
+msgstr "Sin fuentes. Suscríbete en Noticias."
+
+msgid "No matching articles."
+msgstr "Ningún artículo coincide."
+
+msgid "No saved articles. Ctrl+D saves one for offline reading."
+msgstr "No hay artículos guardados. Ctrl+D guarda uno para leerlo sin conexión."
+
+msgid "No text in this article. Open it in the browser."
+msgstr "Este artículo no tiene texto. Ábrelo en el navegador."
+
+msgid "No words."
+msgstr "Ninguna palabra."
+
+msgid "Not a feed address."
+msgstr "No es la dirección de una fuente."
+
+msgid "Not a web address."
+msgstr "No es una dirección web."
+
+msgid "Nothing Is Muted"
+msgstr "No hay nada silenciado"
+
+msgid "Nothing to Import"
+msgstr "Nada que importar"
+
+msgid "Now"
+msgstr "Ahora"
+
+msgid "OK"
+msgstr "Aceptar"
+
+msgid "OPML Files"
+msgstr "Archivos OPML"
+
+msgid "Offline. Showing saved articles."
+msgstr "Sin conexión. Se muestran los artículos guardados."
+
+#, c-format
+msgid "Only whole words match, so %s does not match longer words."
+msgstr "Solo cuentan las palabras completas, así que %s no coincide con palabras más largas."
+
+msgid "Open Website"
+msgstr "Abrir sitio web"
+
+msgid "Open embedded content"
+msgstr "Abrir contenido incrustado"
+
+msgid "Open in Browser"
+msgstr "Abrir en el navegador"
+
+msgid "Open in Browser (O)"
+msgstr "Abrir en el navegador (O)"
+
+msgid "Pick something to save for later"
+msgstr "Elige algo para guardar"
+
+msgid "Pick something to star"
+msgstr "Elige algo para marcar con estrella"
+
+msgid "Play audio"
+msgstr "Reproducir audio"
+
+msgid "Play video"
+msgstr "Reproducir vídeo"
+
+msgid "Previous Article"
+msgstr "Artículo anterior"
+
+msgid "Quit"
+msgstr "Salir"
+
+msgid "Rate-limited by the server. Try again later."
+msgstr "El servidor limita las solicitudes. Vuelve a intentarlo más tarde."
+
+msgid "Refresh"
+msgstr "Actualizar"
+
+msgid "Refresh (Ctrl+R)"
+msgstr "Actualizar (Ctrl+R)"
+
+msgid "Refresh Feeds"
+msgstr "Actualizar fuentes"
+
+msgid "Regular Expression"
+msgstr "Expresión regular"
+
+msgid "Regular expression"
+msgstr "Expresión regular"
+
+msgid "Remove Star (S)"
+msgstr "Quitar estrella (S)"
+
+msgid "Remove from Saved (Ctrl+D)"
+msgstr "Quitar de guardados (Ctrl+D)"
+
+msgid "Removed from saved articles"
+msgstr "Quitado de los artículos guardados"
+
+msgid "Removes its saved articles, starred ones included."
+msgstr "Elimina sus artículos guardados, también los que tienen estrella."
+
+msgid "Rename"
+msgstr "Cambiar nombre"
+
+msgid "Rename Feed"
+msgstr "Cambiar nombre de la fuente"
+
+msgid "Rename Folder"
+msgstr "Cambiar el nombre de la carpeta"
+
+msgid "Rename…"
+msgstr "Cambiar nombre…"
+
+msgid "Save for Later"
+msgstr "Guardar para más tarde"
+
+msgid "Save for Later (Ctrl+D)"
+msgstr "Guardar para más tarde (Ctrl+D)"
+
+msgid "Saved"
+msgstr "Guardado"
+
+#, c-format
+msgid "Saved %s"
+msgstr "%s guardado"
+
+msgid "Saved Articles"
+msgstr "Artículos guardados"
+
+#, c-format
+msgid "Saved for later, but %d image could not be kept"
+msgid_plural "Saved, without %d images"
+msgstr[0] "Guardado, pero sin %d imagen"
+msgstr[1] "Guardado, sin %d imágenes"
+
+msgid "Saved for offline reading."
+msgstr "Guardado para leer sin conexión."
+
+msgid "Saving for later…"
+msgstr "Guardando para más tarde…"
+
+msgid "Search Articles"
+msgstr "Buscar artículos"
+
+#, c-format
+msgid "Server error %u."
+msgstr "Error del servidor %u."
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Several feeds on this website."
+msgstr "Este sitio tiene varias fuentes."
+
+msgid "Share…"
+msgstr "Compartir…"
+
+msgid "Show"
+msgstr "Mostrar"
+
+msgid "Show Feed Version"
+msgstr "Mostrar la versión de la fuente"
+
+msgid "Show Full Article"
+msgstr "Mostrar el artículo completo"
+
+msgid "Show Muted Articles"
+msgstr "Mostrar artículos silenciados"
+
+msgid "Show Only Unread"
+msgstr "Mostrar solo los no leídos"
+
+msgid "Show Read Articles"
+msgstr "Mostrar artículos leídos"
+
+msgid "Show Sidebar"
+msgstr "Mostrar barra lateral"
+
+msgid "Star (S)"
+msgstr "Añadir estrella (S)"
+
+msgid "Star or Remove Star"
+msgstr "Añadir o quitar la estrella"
+
+msgid "Starred"
+msgstr "Con estrella"
+
+msgid "Subscribe to a new feed"
+msgstr "Suscribirse a una fuente nueva"
+
+msgid "Subscriptions exported"
+msgstr "Suscripciones exportadas"
+
+msgid "The feed has no channel."
+msgstr "La fuente no tiene canal."
+
+msgid "The feed is not valid JSON."
+msgstr "La fuente no es JSON válido."
+
+msgid "The feed is too large."
+msgstr "La fuente es demasiado grande."
+
+msgid "The file does not list any feeds."
+msgstr "El archivo no contiene ninguna fuente."
+
+msgid "The file is not an OPML subscription list."
+msgstr "El archivo no es una lista de suscripciones OPML."
+
+msgid "The page is too large."
+msgstr "La página es demasiado grande."
+
+msgid "There are no unread articles here."
+msgstr "Aquí no hay artículos sin leer."
+
+msgid "There are no unread articles."
+msgstr "No hay artículos sin leer."
+
+msgid "This article exceeds the space for saved articles."
+msgstr "Este artículo supera el espacio para artículos guardados."
+
+msgid "This is already muted."
+msgstr "Esto ya está silenciado."
+
+msgid "Try Again"
+msgstr "Reintentar"
+
+msgid "Turn off Show Only Unread"
+msgstr "Desactiva Mostrar solo los no leídos"
+
+msgid "Unfollow"
+msgstr "Dejar de seguir"
+
+#, c-format
+msgid "Unfollow %s?"
+msgstr "¿Dejar de seguir %s?"
+
+msgid "Unfollow…"
+msgstr "Dejar de seguir…"
+
+msgid "Unmute"
+msgstr "Activar sonido"
+
+#, c-format
+msgid "Unmute %s"
+msgstr "Dejar de silenciar %s"
+
+msgid "Unread"
+msgstr "Sin leer"
+
+msgid "Untitled"
+msgstr "Sin título"
+
+msgid "Untitled Article"
+msgstr "Artículo sin título"
+
+#, c-format
+msgid "Updating %s."
+msgstr "Actualizando %s."
+
+#, c-format
+msgid "Updating feeds (%d of %d)…"
+msgstr "Actualizando las fuentes (%d de %d)…"
+
+msgid "Updating feeds."
+msgstr "Actualizando las fuentes."
+
+msgid "Updating…"
+msgstr "Actualizando…"
+
+msgid "View"
+msgstr "Ver"
+
+msgid "When the Feed Is Short"
+msgstr "Cuando la fuente es breve"
+
+msgid "Whole Word"
+msgstr "Palabra completa"
+
+msgid "Whole word"
+msgstr "Palabra completa"
+
+msgid "Word, Phrase or Pattern"
+msgstr "Palabra, frase o patrón"
+
+msgid "Yesterday"
+msgstr "Ayer"

@@ -1,6 +1,10 @@
 [Desktop Entry]
 Name=News
+Name[es]=Noticias
+Name[it]=Notizie
 Comment=Follow websites and feeds
+Comment[es]=Sigue sitios y fuentes
+Comment[it]=Segui siti e feed
 Exec=singularity-news %U
 Icon=dev.sinty.news
 Terminal=false
@@ -8,9 +12,13 @@ Type=Application
 Categories=Network;Feed;News;
 MimeType=text/x-opml+xml;x-scheme-handler/feed;
 Keywords=rss;atom;feed;news;reader;opml;subscribe;
+Keywords[es]=rss;atom;fuente;noticias;lector;opml;suscripción;
+Keywords[it]=rss;atom;feed;notizie;lettore;opml;iscrizione;
 StartupWMClass=dev.sinty.news
 Actions=add-feed;
 
 [Desktop Action add-feed]
 Name=Add Feed
+Name[es]=Añadir fuente
+Name[it]=Aggiungi feed
 Exec=singularity-news --add-feed
